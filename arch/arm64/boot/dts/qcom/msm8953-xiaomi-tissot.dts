@@ -148,6 +148,15 @@
 };
 
 &soc {
+	/*
+	 * Android seeds its DRBG from /dev/hw_random and waits for it. The
+	 * PRNG block, which the firmware leaves enabled, is the hardware RNG of
+	 * the downstream kernel (qcom,msm-rng).
+	 */
+	rng@e3000 {
+		compatible = "qcom,trng";
+	};
+
 	/* The restart reason the stock bootloader reads, as msm-4.19 writes it */
 	imem@8600000 {
 		compatible = "syscon", "simple-mfd";
