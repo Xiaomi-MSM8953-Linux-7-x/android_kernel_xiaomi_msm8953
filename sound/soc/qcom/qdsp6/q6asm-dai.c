@@ -261,7 +261,7 @@ static int q6asm_dai_prepare(struct snd_soc_component *component,
 	struct q6asm_dai_rtd *prtd = runtime->private_data;
 	struct q6asm_dai_data *pdata;
 	struct device *dev = component->dev;
-	int ret, i;
+	int ret;
 
 	pdata = snd_soc_component_get_drvdata(component);
 	if (!pdata)
