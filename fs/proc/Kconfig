@@ -126,3 +126,16 @@ config PROC_PID_ARCH_STATUS
 config PROC_CPU_RESCTRL
 	def_bool n
 	depends on PROC_FS
+
+config PROC_CMDLINE_APPEND_ANDROID_FORCE_NORMAL_BOOT
+	bool "Expose Android normal boot when skip_initramfs is set"
+	depends on PROC_FS
+	help
+	  Append androidboot.force_normal_boot=1 to /proc/cmdline when the
+	  bootloader passes skip_initramfs. The bootloader of A/B devices
+	  launched with system-as-root, like the Xiaomi Mi A1, asks for a
+	  normal boot that way, while a recovery-as-boot ramdisk expects
+	  androidboot.force_normal_boot. The kernel always unpacks the
+	  ramdisk; skip_initramfs itself is not acted on.
+
+	  If unsure, say N.
