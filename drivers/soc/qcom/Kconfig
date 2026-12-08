@@ -210,6 +210,15 @@ config QCOM_SMP2P
 	  Say yes here to support the Qualcomm Shared Memory Point to Point
 	  protocol.
 
+config XIAOMI_TISSOT_PANEL
+	bool "Xiaomi Mi A1 panel selection"
+	depends on OF
+	help
+	  Say Y here to pick the panel of the Xiaomi Mi A1 (tissot) as the
+	  stock bootloader does, by the panel it names on the kernel command
+	  line, when lk2nd is not there to fill the compatible of the panel
+	  node in.
+
 config QCOM_SMSM
 	tristate "Qualcomm Shared Memory State Machine"
 	depends on MAILBOX
