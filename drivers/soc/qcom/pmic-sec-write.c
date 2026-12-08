@@ -7,6 +7,7 @@
 #include <linux/module.h>
 #include <linux/regmap.h>
 #include <linux/spinlock.h>
+#include <soc/qcom/pmic-sec-write.h>
 
 #define SEC_ACCESS_ADDR		0x00d0
 #define SEC_ACCESS_VALUE	0x00a5
