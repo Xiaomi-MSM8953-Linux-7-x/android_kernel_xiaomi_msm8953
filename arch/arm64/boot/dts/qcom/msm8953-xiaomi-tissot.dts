@@ -182,7 +182,7 @@
 };
 
 &gpu_zap_shader {
-	firmware-name = "qcom/msm8953/xiaomi/tissot/a506_zap.mdt";
+	firmware-name = "a506_zap.mdt";
 };
 
 &max98927_codec {
