@@ -5,21 +5,57 @@
  */
 /dts-v1/;
 
-#include "msm8953.dtsi"
-#include "pm8953.dtsi"
-#include "pmi8950.dtsi"
-#include <dt-bindings/leds/common.h>
+#include "msm8953-xiaomi-common.dtsi"
 
 /delete-node/ &adsp_fw_mem;
 /delete-node/ &qseecom_mem;
 /delete-node/ &wcnss_fw_mem;
 
+/* Decrease the size */
+&cont_splash_mem {
+	reg = <0x0 0x90001000 0x0 (1080 * 1920 * 3)>;
+};
+
 / {
 	model = "Xiaomi Mi A1";
 	compatible = "xiaomi,tissot", "qcom,msm8953";
-	chassis-type = "handset";
-	qcom,msm-id = <293 0>;
 	qcom,board-id = <0x1000b 0x00>;
+
+	headphones_amp: analog-amplifier {
+		compatible = "simple-audio-amplifier";
+		enable-gpios = <&tlmm 141 GPIO_ACTIVE_HIGH>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&headphones_amp_default>;
+
+		sound-name-prefix = "Headphones Amp";
+	};
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		framebuffer@90001000 {
+			compatible = "simple-framebuffer";
+			reg = <0 0x90001000 0 (1920 * 1080 * 3)>;
+
+			width = <1080>;
+			height = <1920>;
+			stride = <(1080 * 3)>;
+			format = "r8g8b8";
+
+			power-domains = <&gcc MDSS_GDSC>;
+
+			clocks = <&gcc GCC_MDSS_AHB_CLK>,
+				 <&gcc GCC_MDSS_AXI_CLK>,
+				 <&gcc GCC_MDSS_VSYNC_CLK>,
+				 <&gcc GCC_MDSS_MDP_CLK>,
+				 <&gcc GCC_MDSS_BYTE0_CLK>,
+				 <&gcc GCC_MDSS_PCLK0_CLK>,
+				 <&gcc GCC_MDSS_ESC0_CLK>;
+		};
+	};
 
 	gpio-keys {
 		compatible = "gpio-keys";
@@ -33,12 +69,6 @@
 			linux,input-type = <EV_SW>;
 			linux,code = <SW_LID>;
 			linux,can-disable;
-		};
-
-		key-volume-up {
-			label = "Volume Up";
-			gpios = <&tlmm 85 GPIO_ACTIVE_LOW>;
-			linux,code = <KEY_VOLUMEUP>;
 		};
 	};
 
@@ -68,228 +98,146 @@
 		};
 	};
 
-	vph_pwr: vph-pwr-regulator {
-		compatible = "regulator-fixed";
-		regulator-name = "vph_pwr";
-		regulator-always-on;
-		regulator-boot-on;
-	};
-};
-
-&hsusb_phy {
-	vdd-supply = <&pm8953_l3>;
-	vdda-pll-supply = <&pm8953_l7>;
-	vdda-phy-dpdm-supply = <&pm8953_l13>;
-
-	status = "okay";
-};
-
-&i2c_2 {
-	status = "okay";
-
-	max98927_codec: audio-codec@3a {
-		compatible = "maxim,max98927";
-		reg = <0x3a>;
-
-		reset-gpios = <&tlmm 86 GPIO_ACTIVE_LOW>;
-
-		vmon-slot-no = <1>;
-		imon-slot-no = <1>;
-
-		#sound-dai-cells = <0>;
-	};
-
-	led-controller@45 {
-		compatible = "awinic,aw2013";
-		reg = <0x45>;
-
-		vcc-supply = <&pm8953_l10>;
-		vio-supply = <&pm8953_l5>;
-
+	i2c-sensors {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 14 (GPIO_ACTIVE_HIGH|GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 15 (GPIO_ACTIVE_HIGH|GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>; /* ~100 kHz */
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		led@0 {
-			reg = <0>;
-			led-max-microamp = <5000>;
-			function = LED_FUNCTION_INDICATOR;
-			color = <LED_COLOR_ID_WHITE>;
+		ak09918: magnetometer@c {
+			compatible = "asahi-kasei,ak09918";
+			reg = <0x0c>;
+
+			vdd-supply = <&pm8953_l10>;
+			vid-supply = <&pm8953_l6>;
+		};
+
+		/*
+		 * Driver still missing
+		 * Just for general information
+		 */
+		ltr579: light@53 {
+			compatible = "liteon,ltr579";
+			reg = <0x53>;
+
+			vdd-supply = <&pm8953_l10>;
+			vid-supply = <&pm8953_l6>;
+		};
+
+		bmi120: imu@68 {
+			compatible = "bosch,bmi120";
+			reg = <0x68>;
+
+			vdd-supply = <&pm8953_l10>;
+			vddio-supply = <&pm8953_l6>;
+
+			mount-matrix = "0", "1", "0",
+					"1", "0", "0",
+					"0", "0", "1";
 		};
 	};
 };
 
-&i2c_3 {
+&aw2013_led {
 	status = "okay";
-
-	touchscreen@38 {
-		compatible = "edt,edt-ft5406";
-		reg = <0x38>;
-
-		interrupt-parent = <&tlmm>;
-		interrupts = <65 IRQ_TYPE_EDGE_FALLING>;
-
-		pinctrl-names = "default";
-		pinctrl-0 = <&ts_int_default>;
-
-		reset-gpios = <&tlmm 64 GPIO_ACTIVE_LOW>;
-
-		vcc-supply = <&pm8953_l10>;
-
-		touchscreen-size-x = <1080>;
-		touchscreen-size-y = <1920>;
-	};
 };
 
-&pm8953_resin {
-	linux,code = <KEY_VOLUMEDOWN>;
+&battery {
+	charge-full-design-microamp-hours = <3080000>;
+	constant-charge-current-max-microamp = <1000000>;
+	voltage-min-design-microvolt = <3400000>;
+	voltage-max-design-microvolt = <4400000>;
+};
+
+&ft5406_ts {
+	status = "okay";
+
+	touchscreen-size-x = <1080>;
+	touchscreen-size-y = <1920>;
+};
+
+&gpu_zap_shader {
+	firmware-name = "qcom/msm8953/xiaomi/tissot/a506_zap.mdt";
+};
+
+&max98927_codec {
+	status = "okay";
+
+	reset-gpios = <&tlmm 86 GPIO_ACTIVE_LOW>;
+};
+
+&panel {
+	compatible = "xiaomi,tissot-panel";
+};
+
+&pmi8950_haptics {
+	qcom,actuator-type = <HAP_TYPE_ERM>;
+	qcom,brake-pattern = <0x3 0x3 0x0 0x0>;
+	qcom,wave-play-rate-us = <5263>;
+	qcom,wave-shape = <HAP_WAVE_SQUARE>;
+
 	status = "okay";
 };
 
 &pmi8950_wled {
-	qcom,num-strings = <2>;
 	qcom,external-pfet;
 	qcom,cabc;
-
-	status = "okay";
 };
 
-&rpm_requests {
-	regulators {
-		compatible = "qcom,rpm-pm8953-regulators";
-
-		vdd_s1-supply = <&vph_pwr>;
-		vdd_s2-supply = <&vph_pwr>;
-		vdd_s3-supply = <&vph_pwr>;
-		vdd_s4-supply = <&vph_pwr>;
-		vdd_s5-supply = <&vph_pwr>;
-		vdd_s6-supply = <&vph_pwr>;
-		vdd_s7-supply = <&vph_pwr>;
-		vdd_l1-supply = <&pm8953_s3>;
-		vdd_l2_l3-supply = <&pm8953_s3>;
-		vdd_l4_l5_l6_l7_l16_l19-supply = <&pm8953_s4>;
-		vdd_l8_l11_l12_l13_l14_l15-supply = <&vph_pwr>;
-		vdd_l9_l10_l17_l18_l22-supply = <&vph_pwr>;
-
-		pm8953_s1: s1 {
-			regulator-min-microvolt = <870000>;
-			regulator-max-microvolt = <1156000>;
-		};
-
-		pm8953_s3: s3 {
-			regulator-min-microvolt = <1224000>;
-			regulator-max-microvolt = <1224000>;
-		};
-
-		pm8953_s4: s4 {
-			regulator-min-microvolt = <1900000>;
-			regulator-max-microvolt = <2050000>;
-		};
-
-		pm8953_l1: l1 {
-			regulator-min-microvolt = <1000000>;
-			regulator-max-microvolt = <1000000>;
-		};
-
-		pm8953_l2: l2 {
-			regulator-min-microvolt = <1200000>;
-			regulator-max-microvolt = <1225000>;
-		};
-
-		pm8953_l3: l3 {
-			regulator-min-microvolt = <925000>;
-			regulator-max-microvolt = <925000>;
-		};
-
-		pm8953_l5: l5 {
-			regulator-min-microvolt = <1800000>;
-			regulator-max-microvolt = <1800000>;
-		};
-
-		pm8953_l6: l6 {
-			regulator-min-microvolt = <1800000>;
-			regulator-max-microvolt = <1800000>;
-		};
-
-		pm8953_l7: l7 {
-			regulator-min-microvolt = <1800000>;
-			regulator-max-microvolt = <1900000>;
-		};
-
-		pm8953_l8: l8 {
-			regulator-min-microvolt = <2900000>;
-			regulator-max-microvolt = <2900000>;
-		};
-
-		pm8953_l9: l9 {
-			regulator-min-microvolt = <3300000>;
-			regulator-max-microvolt = <3300000>;
-		};
-
-		pm8953_l10:l10 {
-			regulator-min-microvolt = <2850000>;
-			regulator-max-microvolt = <2850000>;
-		};
-
-		pm8953_l11: l11 {
-			regulator-min-microvolt = <2950000>;
-			regulator-max-microvolt = <2950000>;
-		};
-
-		pm8953_l12: l12 {
-			regulator-min-microvolt = <1800000>;
-			regulator-max-microvolt = <2950000>;
-		};
-
-		pm8953_l13: l13 {
-			regulator-min-microvolt = <3125000>;
-			regulator-max-microvolt = <3125000>;
-		};
-
-		pm8953_l16: l16 {
-			regulator-min-microvolt = <1800000>;
-			regulator-max-microvolt = <1800000>;
-		};
-
-		pm8953_l17: l17 {
-			regulator-min-microvolt = <2750000>;
-			regulator-max-microvolt = <2850000>;
-		};
-
-		pm8953_l19: l19 {
-			regulator-min-microvolt = <1200000>;
-			regulator-max-microvolt = <1350000>;
-		};
-
-		pm8953_l22: l22 {
-			regulator-min-microvolt = <2800000>;
-			regulator-max-microvolt = <2800000>;
-		};
-
-		pm8953_l23: l23 {
-			regulator-min-microvolt = <1200000>;
-			regulator-max-microvolt = <1225000>;
-		};
+&q6afedai {
+	dai@127 {
+		reg = <QUINARY_MI2S_RX>;
+		qcom,sd-lines = <0 1>;
 	};
 };
 
-&sdhc_1 {
-	vmmc-supply = <&pm8953_l8>;
-	vqmmc-supply = <&pm8953_l5>;
-
-	status = "okay";
+&sdhc_2 {
+	cd-gpios = <&tlmm 133 GPIO_ACTIVE_HIGH>;
 };
 
-&sdhc_2 {
-	vmmc-supply = <&pm8953_l11>;
-	vqmmc-supply = <&pm8953_l12>;
+&sound_card {
+	status = "okay";
 
-	cd-gpios = <&tlmm 133 GPIO_ACTIVE_HIGH>;
+	model = "xiaomi-tissot";
 
 	pinctrl-names = "default", "sleep";
-	pinctrl-0 = <&sdc2_clk_on &sdc2_cmd_on &sdc2_data_on &sdc2_cd_on>;
-	pinctrl-1 = <&sdc2_clk_off &sdc2_cmd_off &sdc2_data_off &sdc2_cd_off>;
+	pinctrl-0 = <&cdc_pdm_lines_default
+		     &cdc_pdm_lines_2_default
+		     &cdc_pdm_comp_lines_default
+		     &pri_mi2s_default
+		     &pri_mi2s_ws_default>;
+	pinctrl-1 = <&cdc_pdm_lines_sleep
+	             &cdc_pdm_lines_2_sleep
+	             &cdc_pdm_comp_lines_sleep
+	             &pri_mi2s_sleep
+	             &pri_mi2s_ws_default>;
 
-	status = "okay";
+	aux-devs = <&headphones_amp>;
+	audio-routing =
+		"AMIC1", "MIC BIAS External1",
+		"AMIC2", "MIC BIAS Internal2",
+		"AMIC3", "MIC BIAS External1",
+		"MM_DL1", "MultiMedia1 Playback",
+		"MM_DL3", "MultiMedia3 Playback",
+		"MM_DL4", "MultiMedia4 Playback",
+		"MultiMedia2 Capture", "MM_UL2";
+
+	quinary-mi2s-dai-link {
+		link-name = "Quinary MI2S";
+		cpu {
+			sound-dai = <&q6afedai QUINARY_MI2S_RX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&max98927_codec>;
+		};
+	};
 };
 
 &tlmm {
@@ -302,11 +250,26 @@
 		bias-pull-up;
 	};
 
-	ts_int_default: ts-int-default-state {
-		pins = "gpio65";
-		function = "gpio";
+	pri_mi2s_default: pri-mi2s-default-state {
+		pins = "gpio88", "gpio91", "gpio93";
+		function = "pri_mi2s";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	pri_mi2s_sleep: pri-mi2s-sleep-state {
+		pins = "gpio88", "gpio91", "gpio93";
+		function = "pri_mi2s";
 		drive-strength = <2>;
-		bias-pull-up;
+		bias-pull-down;
+	};
+
+	headphones_amp_default: headphones-switch-default-state {
+		pins = "gpio141";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
+		output-low;
 	};
 };
 
@@ -317,11 +280,11 @@
 	status = "okay";
 };
 
-&usb3 {
-	status = "okay";
+&wcnss_iris {
+	compatible = "qcom,wcn3680";
 };
 
-&usb3_dwc3 {
-	/delete-property/ usb-role-switch;
-	dr_mode = "peripheral";
+&wcd_codec {
+	qcom,mbhc-vthreshold-high = <91 259 488 488 488>;
+	qcom,mbhc-vthreshold-low = <91 259 488 488 488>;
 };

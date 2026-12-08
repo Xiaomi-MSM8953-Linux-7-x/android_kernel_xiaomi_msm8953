@@ -22,6 +22,7 @@
 #include <media/v4l2-device.h>
 #include <media/v4l2-subdev.h>
 
+#include "camss-csid.h"
 #include "camss-vfe.h"
 #include "camss.h"
 
@@ -938,6 +939,32 @@ static bool vfe_check_clock_levels(struct camss_clock *clock)
 	return false;
 }
 
+static void vfe_clamp_pixel_rate(struct vfe_device *vfe,
+		struct vfe_line *line, u64 *pix_rate, u8 bpp)
+{
+	struct media_pad *pad = &line->pads[MSM_VFE_PAD_SINK];
+	s64 link_freq;
+	u8 lanes = 0;
+
+	pad = media_pad_remote_pad_first(pad);
+	if (!pad || !is_media_entity_v4l2_subdev(pad->entity))
+		return;
+
+	pad = media_pad_remote_pad_first(&pad->entity->pads[MSM_ISPIF_PAD_SINK]);
+	if (!pad || !is_media_entity_v4l2_subdev(pad->entity))
+		return;
+
+	msm_csid_get_lane_count(pad->entity, &lanes);
+	if (!lanes)
+		return;
+
+	link_freq = camss_get_link_freq(pad->entity, bpp, lanes);
+	if (link_freq <= 0)
+		return;
+
+	*pix_rate = min(*pix_rate, (u64) mult_frac(link_freq, 2 * lanes, bpp));
+}
+
 /*
  * vfe_set_clock_rates - Calculate and set clock rates on VFE module
  * @vfe: VFE device
@@ -966,18 +993,29 @@ static int vfe_set_clock_rates(struct vfe_device *vfe)
 			long rate;
 
 			for (j = VFE_LINE_RDI0; j < vfe->res->line_num; j++) {
+				struct vfe_line *l = &vfe->line[j];
 				u32 tmp;
 				u8 bpp;
 
+				if (!pixel_clock[j])
+					continue;
+
+				bpp = camss_format_get_bpp(l->formats,
+						l->nformats,
+						l->fmt[MSM_VFE_PAD_SINK].code);
+
+				vfe_clamp_pixel_rate(vfe, l, &pixel_clock[j], bpp);
+
 				if (j == VFE_LINE_PIX) {
 					tmp = pixel_clock[j];
+					if (vfe->camss->res->version == CAMSS_8x53)
+						tmp /= 2;
 				} else {
-					struct vfe_line *l = &vfe->line[j];
 
-					bpp = camss_format_get_bpp(l->formats,
-								   l->nformats,
-								   l->fmt[MSM_VFE_PAD_SINK].code);
-					tmp = pixel_clock[j] * bpp / 64;
+					if (vfe->camss->res->version == CAMSS_8x53)
+						tmp = pixel_clock[j] * bpp * 3 / 128;
+					else
+						tmp = pixel_clock[j] * bpp / 64;
 				}
 
 				if (min_rate < tmp)
@@ -1047,18 +1085,29 @@ static int vfe_check_clock_rates(struct vfe_device *vfe)
 			unsigned long rate;
 
 			for (j = VFE_LINE_RDI0; j < vfe->res->line_num; j++) {
+				struct vfe_line *l = &vfe->line[j];
 				u32 tmp;
 				u8 bpp;
 
+				if (!pixel_clock[j])
+					continue;
+
+				bpp = camss_format_get_bpp(l->formats,
+						l->nformats,
+						l->fmt[MSM_VFE_PAD_SINK].code);
+
+				vfe_clamp_pixel_rate(vfe, l, &pixel_clock[j], bpp);
+
+
 				if (j == VFE_LINE_PIX) {
 					tmp = pixel_clock[j];
+					if (vfe->camss->res->version == CAMSS_8x53)
+						tmp /= 2;
 				} else {
-					struct vfe_line *l = &vfe->line[j];
-
-					bpp = camss_format_get_bpp(l->formats,
-								   l->nformats,
-								   l->fmt[MSM_VFE_PAD_SINK].code);
-					tmp = pixel_clock[j] * bpp / 64;
+					if (vfe->camss->res->version == CAMSS_8x53)
+						tmp = pixel_clock[j] * bpp * 3 / 128;
+					else
+						tmp = pixel_clock[j] * bpp / 64;
 				}
 
 				if (min_rate < tmp)
@@ -1076,13 +1125,14 @@ static int vfe_check_clock_rates(struct vfe_device *vfe)
 	return 0;
 }
 
+
 /*
- * vfe_get - Power up and reset VFE module
+ * vfe_power_on - Power on VFE power resources
  * @vfe: VFE Device
  *
  * Return 0 on success or a negative error code otherwise
  */
-int vfe_get(struct vfe_device *vfe)
+int vfe_power_on(struct vfe_device *vfe)
 {
 	int ret;
 
@@ -1105,16 +1155,6 @@ int vfe_get(struct vfe_device *vfe)
 					  vfe->camss->dev);
 		if (ret < 0)
 			goto error_pm_runtime_get;
-
-		ret = vfe_reset(vfe);
-		if (ret < 0)
-			goto error_reset;
-
-		vfe_reset_output_maps(vfe);
-
-		vfe_init_outputs(vfe);
-
-		vfe->res->hw_ops->hw_version(vfe);
 	} else {
 		ret = vfe_check_clock_rates(vfe);
 		if (ret < 0)
@@ -1125,9 +1165,6 @@ int vfe_get(struct vfe_device *vfe)
 	mutex_unlock(&vfe->power_lock);
 
 	return 0;
-
-error_reset:
-	camss_disable_clocks(vfe->nclocks, vfe->clock);
 
 error_pm_runtime_get:
 	pm_runtime_put_sync(vfe->camss->dev);
@@ -1141,10 +1178,10 @@ error_pm_domain:
 }
 
 /*
- * vfe_put - Power down VFE module
+ * vfe_power_off - Power off VFE power resources
  * @vfe: VFE Device
  */
-void vfe_put(struct vfe_device *vfe)
+void vfe_power_off(struct vfe_device *vfe)
 {
 	mutex_lock(&vfe->power_lock);
 
@@ -1152,10 +1189,6 @@ void vfe_put(struct vfe_device *vfe)
 		dev_err(vfe->camss->dev, "vfe power off on power_count == 0\n");
 		goto exit;
 	} else if (vfe->power_count == 1) {
-		if (vfe->was_streaming) {
-			vfe->was_streaming = 0;
-			vfe->res->hw_ops->vfe_halt(vfe);
-		}
 		camss_disable_clocks(vfe->nclocks, vfe->clock);
 		pm_runtime_put_sync(vfe->camss->dev);
 		vfe->res->hw_ops->pm_domain_off(vfe);
@@ -1165,6 +1198,65 @@ void vfe_put(struct vfe_device *vfe)
 
 exit:
 	mutex_unlock(&vfe->power_lock);
+}
+
+/*
+ * vfe_get - Power up and reset VFE module
+ * @vfe: VFE Device
+ *
+ * Return 0 on success or a negative error code otherwise
+ */
+int vfe_get(struct vfe_device *vfe)
+{
+	int ret;
+
+	ret = vfe_power_on(vfe);
+	if (ret)
+		return ret;
+
+	mutex_lock(&vfe->enable_lock);
+	
+	if (vfe->enable_count == 0) {
+		ret = vfe_reset(vfe);
+		if (ret < 0) {
+			vfe_power_off(vfe);
+			goto exit;
+		}
+
+		vfe_reset_output_maps(vfe);
+
+		vfe_init_outputs(vfe);
+
+		vfe->res->hw_ops->hw_version(vfe);
+	}
+	vfe->enable_count++;
+exit:
+	mutex_unlock(&vfe->enable_lock);
+
+	return 0;
+}
+
+/*
+ * vfe_put - Power down VFE module
+ * @vfe: VFE Device
+ */
+void vfe_put(struct vfe_device *vfe)
+{
+	mutex_lock(&vfe->enable_lock);
+
+	if (vfe->power_count == 0) {
+		dev_err(vfe->camss->dev, "vfe enable_count == 0\n");
+		goto exit;
+	} else if (vfe->enable_count == 1 && vfe->was_streaming) {
+		vfe->was_streaming = 0;
+		vfe->res->hw_ops->vfe_halt(vfe);
+	}
+	vfe->enable_count--;
+
+exit:
+	mutex_unlock(&vfe->enable_lock);
+
+	vfe_power_off(vfe);
 }
 
 /*

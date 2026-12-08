@@ -119,6 +119,20 @@ config VIDEO_HI556
 	  To compile this driver as a module, choose M here: the
 	  module will be called hi556.
 
+config VIDEO_SR556
+	tristate "Hynix Sr-556 sensor support"
+	depends on GPIOLIB && I2C && VIDEO_DEV
+	depends on OF
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	select V4L2_FWNODE
+	help
+	  This is a Video4Linux2 sensor driver for the Hynix
+	  Sr-556 camera.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called sr556.
+
 config VIDEO_HI846
 	tristate "Hynix Hi-846 sensor support"
 	help
@@ -794,6 +808,16 @@ config VIDEO_S5C73M3
 	  This is a V4L2 sensor driver for Samsung S5C73M3
 	  8 Mpixel camera.
 
+config VIDEO_S5K2XX
+	tristate "Samsung S5K2xx-family sensors support"
+	depends on I2C && VIDEO_DEV
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	select REGMAP_I2C
+	help
+	  This is a V4L2 sensor driver for Samsung S5K2-family raw
+	  camera sensors.
+
 config VIDEO_S5K3M5
 	tristate "Samsung S5K3M5 sensor support"
 	select V4L2_CCI_I2C
@@ -900,6 +924,12 @@ menuconfig VIDEO_CAMERA_LENS
 	default y
 
 if VIDEO_CAMERA_LENS
+
+config VIDEO_SIMPLE_LENS
+	tristate "Simple I2C-controlled camera actuator support"
+	select REGMAP_I2C
+    help
+	  This is a driver for simple camera lens actuators.
 
 config VIDEO_AD5820
 	tristate "AD5820 lens voice coil support"

@@ -3644,8 +3644,10 @@ static struct clk_branch gcc_usb30_master_clk = {
 		.enable_mask = BIT(0),
 		.hw.init = &(struct clk_init_data) {
 			.name = "gcc_usb30_master_clk",
+			/* Actual parent of this clock is usb30_master_clk_src
+			 * but we specify another to work around FSM dependency */
 			.parent_hws = (const struct clk_hw*[]){
-				&usb30_master_clk_src.clkr.hw,
+				&gcc_pcnoc_usb3_axi_clk.clkr.hw,
 			},
 			.num_parents = 1,
 			.ops = &clk_branch2_ops,
@@ -3845,15 +3847,13 @@ static struct clk_branch gcc_vfe_tbu_clk = {
 
 static struct gdsc usb30_gdsc = {
 	.gdscr = 0x3f078,
+	.cxcs = (unsigned int []){ 0x3f000 },
+	.cxc_count = 1,
 	.pd = {
 		.name = "usb30_gdsc",
+		.flags = GENPD_FLAG_ACTIVE_WAKEUP,
 	},
 	.pwrsts = PWRSTS_OFF_ON,
-	/*
-	 * FIXME: dwc3 usb gadget cannot resume after GDSC power off
-	 * dwc3 7000000.dwc3: failed to enable ep0out
-	 */
-	.flags = ALWAYS_ON,
 };
 
 static struct gdsc venus_gdsc = {
@@ -3920,13 +3920,13 @@ static struct gdsc vfe1_gdsc = {
 static struct gdsc oxili_gx_gdsc = {
 	.gdscr = 0x5901c,
 	.clamp_io_ctrl = 0x5b00c,
-	.cxcs = (unsigned int []){ 0x59000, 0x59024 },
-	.cxc_count = 2,
+	.cxcs = (unsigned int []){ 0x59034 },
+	.cxc_count = 1,
 	.pd = {
 		.name = "oxili_gx_gdsc",
 	},
 	.pwrsts = PWRSTS_OFF_ON,
-	.flags = CLAMP_IO,
+	.flags = CLAMP_IO | NO_RET_PERIPH,
 };
 
 static struct gdsc oxili_cx_gdsc = {

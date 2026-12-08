@@ -46,44 +46,97 @@
  */
 &cpu0 {
 	compatible = "qcom,kryo250";
+	dynamic-power-coefficient = <172>;
 };
 
 &cpu1 {
 	compatible = "qcom,kryo250";
+	dynamic-power-coefficient = <172>;
 };
 
 &cpu2 {
 	compatible = "qcom,kryo250";
+	dynamic-power-coefficient = <172>;
 };
 
 &cpu3 {
 	compatible = "qcom,kryo250";
+	dynamic-power-coefficient = <172>;
 };
 
 &cpu4 {
 	compatible = "qcom,kryo250";
 	capacity-dmips-mhz = <1980>;
+	operating-points-v2 = <&cpu_perf_opp>;
+	power-domains = <&cpu_pd4>, <&cpr 1>;
+	power-domain-names = "psci", "perf";
 };
 
 &cpu5 {
 	compatible = "qcom,kryo250";
 	capacity-dmips-mhz = <1980>;
+	operating-points-v2 = <&cpu_perf_opp>;
+	power-domains = <&cpu_pd5>, <&cpr 1>;
+	power-domain-names = "psci", "perf";
 };
 
 &cpu6 {
 	compatible = "qcom,kryo250";
 	capacity-dmips-mhz = <1980>;
+	operating-points-v2 = <&cpu_perf_opp>;
+	power-domains = <&cpu_pd6>, <&cpr 1>;
+	power-domain-names = "psci", "perf";
 };
 
 &cpu7 {
 	compatible = "qcom,kryo250";
 	capacity-dmips-mhz = <1980>;
+	operating-points-v2 = <&cpu_perf_opp>;
+	power-domains = <&cpu_pd7>, <&cpr 1>;
+	power-domain-names = "psci", "perf";
+};
+
+&gcc {
+	power-domains = <&rpmpd SDM632_VDDCX>;
 };
 
 &gpu_opp_table {
 	opp-725000000 {
 		opp-hz = /bits/ 64 <725000000>;
 		opp-supported-hw = <0xff>;
+		opp-avg-kBps = <0>, <50000>;
+		opp-peak-kBps = <7449600>, <500000>;
 		required-opps = <&rpmpd_opp_turbo>;
 	};
+};
+
+&lpass {
+	power-domains = <&rpmpd SDM632_VDDCX>;
+	power-domain-names = "cx";
+};
+
+&mpss {
+	compatible = "qcom,sdm632-mss-pil";
+	power-domains = <&rpmpd SDM632_VDDCX>,
+			<&rpmpd SDM632_VDDMX_AO>,
+			<&rpmpd SDM632_VDDMD>;
+	power-domain-names = "cx", "mx","mss";
+};
+
+&rpmpd {
+	compatible = "qcom,sdm632-rpmpd";
+};
+
+&sdhc_1 {
+	power-domains = <&rpmpd SDM632_VDDCX>;
+};
+
+&sdhc_2 {
+	power-domains = <&rpmpd SDM632_VDDCX>;
+};
+
+&wcnss {
+	power-domains = <&rpmpd SDM632_VDDCX>,
+			<&rpmpd SDM632_VDDMX>;
+	power-domain-names = "cx", "mx";
 };

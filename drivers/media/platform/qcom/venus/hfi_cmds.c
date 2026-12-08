@@ -288,7 +288,7 @@ int pkt_session_etb_encoder(
 		struct hfi_session_empty_buffer_uncompressed_plane0_pkt *pkt,
 		void *cookie, struct hfi_frame_data *in_frame)
 {
-	if (!cookie || !in_frame->device_addr)
+	if (!cookie || (!in_frame->device_addr && in_frame->alloc_len))
 		return -EINVAL;
 
 	pkt->shdr.hdr.size = sizeof(*pkt);
@@ -1174,6 +1174,13 @@ pkt_session_set_property_3xx(struct hfi_session_set_property_pkt *pkt,
 		pkt->shdr.hdr.size += sizeof(u32) + sizeof(*intra);
 		break;
 	}
+	case HFI_PROPERTY_PARAM_VENC_H264_TRANSFORM_8X8: {
+		struct hfi_h264_8x8_transform *in = pdata, *tm = prop_data;
+
+		tm->enable_type = in->enable_type;
+		pkt->shdr.hdr.size += sizeof(u32) + sizeof(*tm);
+		break;
+	}
 	case HFI_PROPERTY_PARAM_VDEC_CONTINUE_DATA_TRANSFER:
 		/* for 3xx fw version session_continue is used */
 		break;
@@ -1251,13 +1258,6 @@ pkt_session_set_property_4xx(struct hfi_session_set_property_pkt *pkt,
 		break;
 	}
 
-	case HFI_PROPERTY_PARAM_VENC_H264_TRANSFORM_8X8: {
-		struct hfi_h264_8x8_transform *in = pdata, *tm = prop_data;
-
-		tm->enable_type = in->enable_type;
-		pkt->shdr.hdr.size += sizeof(u32) + sizeof(*tm);
-		break;
-	}
 	case HFI_PROPERTY_PARAM_VENC_SESSION_QP_RANGE_V2: {
 		struct hfi_quantization_range_v2 *in = pdata, *range = prop_data;
 		u32 min_qp, max_qp;

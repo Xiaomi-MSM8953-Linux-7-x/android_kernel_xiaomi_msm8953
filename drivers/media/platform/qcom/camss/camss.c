@@ -125,7 +125,6 @@ static const struct camss_subdev_resources ispif_res_8x16 = {
 	.clock = { "top_ahb", "ahb", "ispif_ahb",
 		   "csi0", "csi0_pix", "csi0_rdi",
 		   "csi1", "csi1_pix", "csi1_rdi" },
-	.clock_for_reset = { "vfe0", "csi_vfe0" },
 	.reg = { "ispif", "csi_clk_mux" },
 	.interrupt = { "ispif" },
 };
@@ -272,7 +271,6 @@ static const struct camss_subdev_resources ispif_res_8x39 = {
 		   "csi0", "csi0_pix", "csi0_rdi",
 		   "csi1", "csi1_pix", "csi1_rdi",
 		   "csi2", "csi2_pix", "csi2_rdi" },
-	.clock_for_reset = { "vfe0", "csi_vfe0" },
 	.reg = { "ispif", "csi_clk_mux" },
 	.interrupt = { "ispif" },
 };
@@ -388,7 +386,6 @@ static const struct camss_subdev_resources ispif_res_8x53 = {
 		   "csi0", "csi0_pix", "csi0_rdi",
 		   "csi1", "csi1_pix", "csi1_rdi",
 		   "csi2", "csi2_pix", "csi2_rdi" },
-	.clock_for_reset = { "vfe0", "csi_vfe0", "vfe1", "csi_vfe1" },
 	.reg = { "ispif", "csi_clk_mux" },
 	.interrupt = { "ispif" },
 };
@@ -623,7 +620,6 @@ static const struct camss_subdev_resources ispif_res_8x96 = {
 		   "csi1", "csi1_pix", "csi1_rdi",
 		   "csi2", "csi2_pix", "csi2_rdi",
 		   "csi3", "csi3_pix", "csi3_rdi" },
-	.clock_for_reset = { "vfe0", "csi_vfe0", "vfe1", "csi_vfe1" },
 	.reg = { "ispif", "csi_clk_mux" },
 	.interrupt = { "ispif" },
 };
@@ -1000,7 +996,6 @@ static const struct camss_subdev_resources ispif_res_660 = {
 		   "csi1", "csi1_pix", "csi1_rdi",
 		   "csi2", "csi2_pix", "csi2_rdi",
 		   "csi3", "csi3_pix", "csi3_rdi" },
-	.clock_for_reset = { "vfe0", "csi_vfe0", "vfe1", "csi_vfe1" },
 	.reg = { "ispif", "csi_clk_mux" },
 	.interrupt = { "ispif" },
 };
@@ -4668,28 +4663,6 @@ int camss_get_pixel_clock(struct media_entity *entity, u64 *pixel_clock)
 	return 0;
 }
 
-int camss_pm_domain_on(struct camss *camss, int id)
-{
-	int ret = 0;
-
-	if (id < camss->res->vfe_num) {
-		struct vfe_device *vfe = &camss->vfe[id];
-
-		ret = vfe->res->hw_ops->pm_domain_on(vfe);
-	}
-
-	return ret;
-}
-
-void camss_pm_domain_off(struct camss *camss, int id)
-{
-	if (id < camss->res->vfe_num) {
-		struct vfe_device *vfe = &camss->vfe[id];
-
-		vfe->res->hw_ops->pm_domain_off(vfe);
-	}
-}
-
 static int vfe_parent_dev_ops_get(struct camss *camss, int id)
 {
 	int ret = -EINVAL;
@@ -5343,7 +5316,8 @@ static void camss_genpd_cleanup(struct camss *camss)
 	if (camss->genpd_link)
 		device_link_del(camss->genpd_link);
 
-	dev_pm_domain_detach(camss->genpd, true);
+	if (camss->genpd)
+		dev_pm_domain_detach(camss->genpd, true);
 }
 
 /*
@@ -5527,6 +5501,19 @@ static const struct camss_resources msm8939_resources = {
 	.csiphy_num = ARRAY_SIZE(csiphy_res_8x39),
 	.csid_num = ARRAY_SIZE(csid_res_8x39),
 	.vfe_num = ARRAY_SIZE(vfe_res_8x39),
+};
+
+static const struct camss_resources sdm450_resources = {
+	.version = CAMSS_8x53,
+	.icc_res = icc_res_8x53,
+	.icc_path_num = ARRAY_SIZE(icc_res_8x53),
+	.csiphy_res = csiphy_res_8x96,
+	.csid_res = csid_res_8x53,
+	.ispif_res = &ispif_res_8x53,
+	.vfe_res = vfe_res_8x53,
+	.csiphy_num = ARRAY_SIZE(csiphy_res_8x96),
+	.csid_num = MIN(2, ARRAY_SIZE(csid_res_8x53)),
+	.vfe_num = ARRAY_SIZE(vfe_res_8x53),
 };
 
 static const struct camss_resources msm8953_resources = {
@@ -5743,6 +5730,7 @@ static const struct of_device_id camss_dt_match[] = {
 	{ .compatible = "qcom,msm8916-camss", .data = &msm8916_resources },
 	{ .compatible = "qcom,msm8939-camss", .data = &msm8939_resources },
 	{ .compatible = "qcom,msm8953-camss", .data = &msm8953_resources },
+	{ .compatible = "qcom,sdm450-camss", .data = &sdm450_resources },
 	{ .compatible = "qcom,msm8996-camss", .data = &msm8996_resources },
 	{ .compatible = "qcom,qcm2290-camss", .data = &qcm2290_resources },
 	{ .compatible = "qcom,qcs8300-camss", .data = &qcs8300_resources },

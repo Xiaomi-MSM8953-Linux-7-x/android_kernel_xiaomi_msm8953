@@ -1067,7 +1067,16 @@ static int alpha_pll_huayra_set_rate(struct clk_hw *hw, unsigned long rate,
 static int alpha_pll_huayra_determine_rate(struct clk_hw *hw,
 					   struct clk_rate_request *req)
 {
+	struct clk_alpha_pll *pll = to_clk_alpha_pll(hw);
+	unsigned long min_freq, max_freq;
 	u32 l, a;
+
+	if (pll->vco_table && !alpha_pll_find_vco(pll, req->rate)) {
+		min_freq = pll->vco_table[0].min_freq;
+		max_freq = pll->vco_table[pll->num_vco - 1].max_freq;
+
+		req->rate = clamp(req->rate, min_freq, max_freq);
+	}
 
 	req->rate = alpha_huayra_pll_round_rate(req->rate,
 						req->best_parent_rate, &l, &a);
@@ -2839,7 +2848,7 @@ void clk_stromer_pll_configure(struct clk_alpha_pll *pll, struct regmap *regmap,
 }
 EXPORT_SYMBOL_GPL(clk_stromer_pll_configure);
 
-static int clk_alpha_pll_stromer_determine_rate(struct clk_hw *hw,
+static int __maybe_unused clk_alpha_pll_stromer_determine_rate(struct clk_hw *hw,
 						struct clk_rate_request *req)
 {
 	u32 l;
@@ -2894,7 +2903,7 @@ const struct clk_ops clk_alpha_pll_stromer_ops = {
 	.disable = clk_alpha_pll_disable,
 	.is_enabled = clk_alpha_pll_is_enabled,
 	.recalc_rate = clk_alpha_pll_recalc_rate,
-	.determine_rate = clk_alpha_pll_stromer_determine_rate,
+	.determine_rate = clk_alpha_pll_determine_rate,
 	.set_rate = clk_alpha_pll_stromer_set_rate,
 };
 EXPORT_SYMBOL_GPL(clk_alpha_pll_stromer_ops);

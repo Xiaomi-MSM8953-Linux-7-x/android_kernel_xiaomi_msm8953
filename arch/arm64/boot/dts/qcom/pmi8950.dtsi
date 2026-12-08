@@ -2,6 +2,7 @@
 // Copyright (c) 2019, AngeloGioacchino Del Regno <kholk11@gmail.com>
 
 #include <dt-bindings/iio/qcom,spmi-vadc.h>
+#include <dt-bindings/input/qcom,spmi-haptics.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/spmi/spmi.h>
 
@@ -84,6 +85,93 @@
 			interrupt-controller;
 			#interrupt-cells = <2>;
 		};
+
+		pmi8950_smbcharger: smbchager@1000 {
+			compatible = "qcom,pmi8950-smbchg";
+			reg = <0x1000>;
+			interrupts = <2 0x10 0 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x10 1 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x10 2 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x10 3 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x10 4 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x10 5 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x10 6 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x10 7 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x11 0 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x11 1 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x11 3 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x12 0 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x12 1 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x12 2 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x12 3 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x12 4 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x12 5 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x12 6 IRQ_TYPE_EDGE_BOTH>,
+					<2 0x12 7 IRQ_TYPE_EDGE_BOTH>,
+					<0x2 0x13 0x0 IRQ_TYPE_EDGE_BOTH>,
+					<0x2 0x13 0x1 IRQ_TYPE_EDGE_BOTH>,
+					<0x2 0x13 0x2 IRQ_TYPE_EDGE_BOTH>,
+					<0x2 0x13 0x5 IRQ_TYPE_EDGE_BOTH>,
+					<0x2 0x14 0x0 IRQ_TYPE_EDGE_BOTH>,
+					<0x2 0x14 0x1 IRQ_TYPE_EDGE_BOTH>,
+					<0x2 0x16 0x0 IRQ_TYPE_EDGE_BOTH>,
+					<0x2 0x16 0x1 IRQ_TYPE_EDGE_BOTH>,
+					<0x2 0x16 0x2 IRQ_TYPE_EDGE_BOTH>,
+					<0x2 0x16 0x3 IRQ_TYPE_EDGE_BOTH>,
+					<0x2 0x16 0x4 IRQ_TYPE_EDGE_BOTH>,
+					<0x2 0x16 0x5 IRQ_TYPE_EDGE_BOTH>;
+
+			interrupt-names = "chg-error",
+					"chg-inhibit",
+					"chg-prechg-sft",
+					"chg-complete-chg-sft",
+					"chg-p2f-thr",
+					"chg-rechg-thr",
+					"chg-taper-thr",
+					"chg-tcc-thr",
+					"otg-fail",
+					"otg-oc",
+					"usbid-change",
+					"batt-hot",
+					"batt-warm",
+					"batt-cold",
+					"batt-cool",
+					"batt-ov",
+					"batt-low",
+					"batt-missing",
+					"batt-term-missing",
+					"usbin-uv",
+					"usbin-ov",
+					"usbin-src-det",
+					"aicl-done",
+					"dcin-uv",
+					"dcin-ov",
+					"power-ok",
+					"temp-shutdown",
+					"wdog-timeout",
+					"flash-fail",
+					"otst2",
+					"otst3";
+			status = "disabled";
+		};
+
+		pmi8950_fg: fuel-gauge@4000 {
+			compatible = "qcom,pmi8996-fg";
+			reg = <0x4000>;
+
+			interrupts = <0x2 0x40 0x4 IRQ_TYPE_EDGE_RISING>,
+				     <0x2 0x44 0x0 IRQ_TYPE_EDGE_BOTH>;
+			interrupt-names = "soc-delta", "mem-avail";
+
+			status = "okay";
+		};
+
+		atc_leds: leds@1243 {
+			reg = <0x1243>;
+			compatible = "qcom,leds-atc";
+			label = "charging";
+			status = "disabled";
+		};
 	};
 
 	pmic@3 {
@@ -112,6 +200,18 @@
 		pmi8950_pwm: pwm {
 			compatible = "qcom,pmi8950-pwm";
 			#pwm-cells = <2>;
+
+			status = "disabled";
+		};
+
+		pmi8950_haptics: haptics@c000 {
+			compatible = "qcom,pmi8950-haptics", "qcom,pmi8998-haptics";
+			reg = <0xc000>;
+
+			interrupts = <0x3 0xc0 0x0 IRQ_TYPE_EDGE_BOTH>,
+				     <0x3 0xc0 0x1 IRQ_TYPE_EDGE_BOTH>;
+			interrupt-names = "short", "play";
+			qcom,play-mode = <HAP_PLAY_DIRECT>;
 
 			status = "disabled";
 		};

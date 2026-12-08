@@ -548,7 +548,10 @@ venc_encoder_cmd(struct file *file, void *fh, struct v4l2_encoder_cmd *cmd)
 
 		fdata.buffer_type = HFI_BUFFER_INPUT;
 		fdata.flags |= HFI_BUFFERFLAG_EOS;
-		fdata.device_addr = 0xdeadb000;
+		if (IS_V3(inst->core))
+			fdata.device_addr = 0;
+		else
+			fdata.device_addr = 0xdeadb000;
 
 		ret = hfi_session_process_buf(inst, &fdata);
 
@@ -879,6 +882,10 @@ static int venc_set_properties(struct venus_inst *inst)
 		if (ctr->header_mode == V4L2_MPEG_VIDEO_HEADER_MODE_SEPARATE)
 			en.enable = 0;
 		else
+			en.enable = 1;
+
+		/* Seems to be broken */
+		if (IS_V3(inst->core) && is_fw_rev_or_older(inst->core, 4, 4, 60))
 			en.enable = 1;
 
 		ret = hfi_session_set_property(inst, ptype, &en);
