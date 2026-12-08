@@ -21,6 +21,11 @@
 	compatible = "xiaomi,tissot", "qcom,msm8953";
 	qcom,board-id = <0x1000b 0x00>;
 
+	aliases {
+		mmc0 = &sdhc_1;
+		mmc1 = &sdhc_2;
+	};
+
 	headphones_amp: analog-amplifier {
 		compatible = "simple-audio-amplifier";
 		enable-gpios = <&tlmm 141 GPIO_ACTIVE_HIGH>;
