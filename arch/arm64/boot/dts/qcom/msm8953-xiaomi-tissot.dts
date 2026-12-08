@@ -100,6 +100,8 @@
 
 	i2c-sensors {
 		compatible = "i2c-gpio";
+		/* The sensors are left to the ADSP, for the vendor sensor HAL */
+		status = "disabled";
 		sda-gpios = <&tlmm 14 (GPIO_ACTIVE_HIGH|GPIO_OPEN_DRAIN)>;
 		scl-gpios = <&tlmm 15 (GPIO_ACTIVE_HIGH|GPIO_OPEN_DRAIN)>;
 		i2c-gpio,delay-us = <2>; /* ~100 kHz */
