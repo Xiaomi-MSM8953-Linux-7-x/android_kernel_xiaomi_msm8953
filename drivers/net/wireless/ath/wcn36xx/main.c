@@ -515,6 +515,10 @@ static int wcn36xx_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 			 key_conf->key,
 			 key_conf->keylen);
 
+	/* The group management frames are checked by mac80211 */
+	if (key_conf->cipher == WLAN_CIPHER_SUITE_AES_CMAC)
+		return -EOPNOTSUPP;
+
 	mutex_lock(&wcn->conf_mutex);
 
 	switch (key_conf->cipher) {
@@ -572,6 +576,13 @@ static int wcn36xx_set_key(struct ieee80211_hw *hw, enum set_key_cmd cmd,
 				key_conf->keylen,
 				key,
 				get_sta_index(vif, sta_priv));
+
+			/*
+			 * Management frames are sent without encryption by the
+			 * hardware: have mac80211 protect the robust ones
+			 */
+			if (key_conf->cipher == WLAN_CIPHER_SUITE_CCMP)
+				key_conf->flags |= IEEE80211_KEY_FLAG_SW_MGMT_TX;
 		} else {
 			wcn36xx_smd_set_bsskey(wcn,
 				vif_priv->encrypt_type,
@@ -1422,11 +1433,13 @@ static int wcn36xx_init_ieee80211(struct wcn36xx *wcn)
 		WLAN_CIPHER_SUITE_WEP104,
 		WLAN_CIPHER_SUITE_TKIP,
 		WLAN_CIPHER_SUITE_CCMP,
+		WLAN_CIPHER_SUITE_AES_CMAC,
 	};
 
 	ieee80211_hw_set(wcn->hw, TIMING_BEACON_ONLY);
 	ieee80211_hw_set(wcn->hw, AMPDU_AGGREGATION);
 	ieee80211_hw_set(wcn->hw, SUPPORTS_PS);
+	ieee80211_hw_set(wcn->hw, MFP_CAPABLE);
 	ieee80211_hw_set(wcn->hw, SIGNAL_DBM);
 	ieee80211_hw_set(wcn->hw, HAS_RATE_CONTROL);
 	ieee80211_hw_set(wcn->hw, SINGLE_SCAN_ON_ALL_BANDS);
