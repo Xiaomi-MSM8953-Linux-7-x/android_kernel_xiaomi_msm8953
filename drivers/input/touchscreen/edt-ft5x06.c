@@ -21,6 +21,7 @@
 #include <linux/interrupt.h>
 #include <linux/input.h>
 #include <linux/input/mt.h>
+#include <linux/input/touch-overlay.h>
 #include <linux/input/touchscreen.h>
 #include <linux/irq.h>
 #include <linux/kernel.h>
@@ -115,6 +116,7 @@ struct edt_reg_addr {
 };
 
 struct edt_ft5x06_ts_data {
+	struct list_head touch_overlay_list;
 	struct i2c_client *client;
 	struct input_dev *input;
 	struct touchscreen_properties prop;
@@ -388,6 +390,16 @@ static irqreturn_t edt_ft5x06_ts_isr(int irq, void *dev_id)
 		if (id >= tsdata->max_support_points)
 			continue;
 
+		if (type != TOUCH_EVENT_UP) {
+			struct input_mt_pos pos = { .x = x, .y = y };
+
+			if (touch_overlay_process_contact(&tsdata->touch_overlay_list,
+							  tsdata->input, &pos, id))
+				continue;
+			x = pos.x;
+			y = pos.y;
+		}
+
 		input_mt_slot(tsdata->input, id);
 		if (input_mt_report_slot_state(tsdata->input, MT_TOOL_FINGER,
 					       type != TOUCH_EVENT_UP))
@@ -395,6 +407,7 @@ static irqreturn_t edt_ft5x06_ts_isr(int irq, void *dev_id)
 					       x, y, true);
 	}
 
+	touch_overlay_sync_frame(&tsdata->touch_overlay_list, tsdata->input);
 	input_mt_report_pointer_emulation(tsdata->input, true);
 	input_sync(tsdata->input);
 
@@ -1397,6 +1410,11 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
 			     0, tsdata->num_x * 64 - 1, 0, 0);
 	input_set_abs_params(input, ABS_MT_POSITION_Y,
 			     0, tsdata->num_y * 64 - 1, 0, 0);
+
+	INIT_LIST_HEAD(&tsdata->touch_overlay_list);
+	error = touch_overlay_map(&tsdata->touch_overlay_list, input);
+	if (error)
+		return error;
 
 	touchscreen_parse_properties(input, true, &tsdata->prop);
 
