@@ -443,12 +443,16 @@ static int apcs_msm8953_probe(struct platform_device *pdev)
 			return ret;
 
 		src = (cfg >> md->src_shift) & GENMASK(md->src_width - 1, 0);
-		dev_info(dev, "second CPU mux cfg %#x\n", cfg);
 		if (src != apcs_mux_parent_map[APCS_PLL] &&
 		    src != apcs_mux_parent_map[GCC_PLL0]) {
-			ret = mux_div_set_src_div(md, apcs_mux_parent_map[APCS_PLL], 1);
+			/* The divider is in half steps, 2 passes the rate on */
+			ret = mux_div_set_src_div(md, apcs_mux_parent_map[APCS_PLL], 2);
 			if (ret)
 				return ret;
+
+			/* A later set_rate() must not go back to the old source */
+			md->src = apcs_mux_parent_map[APCS_PLL];
+			md->div = 2;
 		}
 	}
 
