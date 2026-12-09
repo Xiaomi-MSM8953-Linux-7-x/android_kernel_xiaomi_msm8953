@@ -188,6 +188,33 @@
 
 	touchscreen-size-x = <1080>;
 	touchscreen-size-y = <1920>;
+
+	/* The capacitive keys below the panel are part of the touch sensor */
+	touch-overlay {
+		segment-recents {
+			x-origin = <0>;
+			y-origin = <1920>;
+			x-size = <360>;
+			y-size = <256>;
+			linux,code = <KEY_APPSELECT>;
+		};
+
+		segment-home {
+			x-origin = <360>;
+			y-origin = <1920>;
+			x-size = <360>;
+			y-size = <256>;
+			linux,code = <KEY_HOMEPAGE>;
+		};
+
+		segment-back {
+			x-origin = <720>;
+			y-origin = <1920>;
+			x-size = <360>;
+			y-size = <256>;
+			linux,code = <KEY_BACK>;
+		};
+	};
 };
 
 &gpu_zap_shader {
