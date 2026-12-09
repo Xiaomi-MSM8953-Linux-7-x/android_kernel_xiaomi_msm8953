@@ -398,6 +398,13 @@ static irqreturn_t edt_ft5x06_ts_isr(int irq, void *dev_id)
 				continue;
 			x = pos.x;
 			y = pos.y;
+		} else if (!input_mt_is_active(&tsdata->input->mt->slots[id])) {
+			/*
+			 * A contact that went to an overlay key never opened
+			 * the slot. Leave it alone so that the key is released
+			 * when the frame is synced.
+			 */
+			continue;
 		}
 
 		input_mt_slot(tsdata->input, id);
@@ -408,7 +415,7 @@ static irqreturn_t edt_ft5x06_ts_isr(int irq, void *dev_id)
 	}
 
 	touch_overlay_sync_frame(&tsdata->touch_overlay_list, tsdata->input);
-	input_mt_report_pointer_emulation(tsdata->input, true);
+	input_mt_sync_frame(tsdata->input);
 	input_sync(tsdata->input);
 
 out:
