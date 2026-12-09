@@ -279,6 +279,29 @@ static int apcs_register_mux_div(struct device *dev, int id, struct clk_hw **hws
 	if (ret)
 		return 0;
 
+	/*
+	 * The boot loader may leave the second mux on XO, which is not one of
+	 * the parents. The clock framework takes that for the first parent,
+	 * finds the rate already right and never programs the mux, so those
+	 * cores keep running at 19.2 MHz. On MSM8953 both muxes share the PLL
+	 * the boot CPU is running from, so it is safe to switch over here.
+	 */
+	if (!apcs_is_sdm632 && id == APCS_CPU4_CLK_SRC) {
+		u32 cfg, src;
+
+		ret = regmap_read(rmap, 0x4, &cfg);
+		if (ret)
+			return ret;
+
+		src = (cfg >> md->src_shift) & GENMASK(md->src_width - 1, 0);
+		if (src != apcs_mux_parent_map[APCS_PLL] &&
+		    src != apcs_mux_parent_map[GCC_PLL0]) {
+			ret = mux_div_set_src_div(md, apcs_mux_parent_map[APCS_PLL], 1);
+			if (ret)
+				return ret;
+		}
+	}
+
 	pdata[APCS_PLL].hw = hws[pll_id];
 	pdata[GCC_PLL0].fw_name = "gpll0";
 
