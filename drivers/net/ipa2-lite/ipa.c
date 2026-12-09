@@ -1030,10 +1030,151 @@ drop_tx:
 	return NETDEV_TX_OK;
 }
 
+/*
+ * The private ioctls of the downstream rmnet_ipa driver, which the Qualcomm
+ * data userspace (netmgrd) configures the device with before it creates the
+ * rmnet devices of its PDNs over it (uapi/linux/msm_rmnet.h there). The
+ * endpoints are set up for QMAP by the driver itself, so there is little to
+ * do but to answer.
+ */
+#define RMNET_IOCTL_SET_LLP_ETHERNET	0x89f1
+#define RMNET_IOCTL_SET_LLP_IP		0x89f2
+#define RMNET_IOCTL_GET_LLP		0x89f3
+#define RMNET_IOCTL_SET_QOS_ENABLE	0x89f4
+#define RMNET_IOCTL_SET_QOS_DISABLE	0x89f5
+#define RMNET_IOCTL_GET_QOS		0x89f6
+#define RMNET_IOCTL_GET_OPMODE		0x89f7
+#define RMNET_IOCTL_OPEN		0x89f8
+#define RMNET_IOCTL_CLOSE		0x89f9
+#define RMNET_IOCTL_FLOW_ENABLE		0x89fa
+#define RMNET_IOCTL_FLOW_DISABLE	0x89fb
+#define RMNET_IOCTL_FLOW_SET_HNDL	0x89fc
+#define RMNET_IOCTL_EXTENDED		0x89fd
+
+#define RMNET_IOCTL_GET_SUPPORTED_FEATURES	0x00
+#define RMNET_IOCTL_SET_MRU			0x01
+#define RMNET_IOCTL_GET_MRU			0x02
+#define RMNET_IOCTL_GET_EPID			0x03
+#define RMNET_IOCTL_GET_DRIVER_NAME		0x04
+#define RMNET_IOCTL_ADD_MUX_CHANNEL		0x05
+#define RMNET_IOCTL_SET_EGRESS_DATA_FORMAT	0x06
+#define RMNET_IOCTL_SET_INGRESS_DATA_FORMAT	0x07
+#define RMNET_IOCTL_GET_EP_PAIR			0x10
+#define RMNET_IOCTL_SET_XLAT_DEV_INFO		0x15
+#define RMNET_IOCTL_GET_SG_SUPPORT		0x17
+
+#define RMNET_IOCTL_FEAT_NOTIFY_MUX_CHANNEL		BIT(0)
+#define RMNET_IOCTL_FEAT_SET_EGRESS_DATA_FORMAT		BIT(1)
+#define RMNET_IOCTL_FEAT_SET_INGRESS_DATA_FORMAT	BIT(2)
+
+#define RMNET_MODE_LLP_IP		0x02
+
+struct rmnet_ioctl_extended {
+	u32 extended_ioctl;
+	union {
+		u32 data;
+		char if_name[IFNAMSIZ];
+		struct {
+			u32 consumer_pipe_num;
+			u32 producer_pipe_num;
+		} ipa_ep_pair;
+		u8 pad[20];
+	} u;
+};
+
+static int ipa_ndev_ioctl_extended(struct net_device *ndev, void __user *data)
+{
+	struct ipa_ndev *ipa_ndev = netdev_priv(ndev);
+	struct rmnet_ioctl_extended ext;
+
+	if (copy_from_user(&ext, data, sizeof(ext)))
+		return -EFAULT;
+
+	netdev_dbg(ndev, "extended ioctl %#x data %#x\n", ext.extended_ioctl,
+		   ext.u.data);
+
+	switch (ext.extended_ioctl) {
+	case RMNET_IOCTL_SET_MRU:
+	case RMNET_IOCTL_ADD_MUX_CHANNEL:
+	case RMNET_IOCTL_SET_EGRESS_DATA_FORMAT:
+	case RMNET_IOCTL_SET_INGRESS_DATA_FORMAT:
+	case RMNET_IOCTL_SET_XLAT_DEV_INFO:
+		return 0;
+	case RMNET_IOCTL_GET_SUPPORTED_FEATURES:
+		ext.u.data = RMNET_IOCTL_FEAT_NOTIFY_MUX_CHANNEL |
+			     RMNET_IOCTL_FEAT_SET_EGRESS_DATA_FORMAT |
+			     RMNET_IOCTL_FEAT_SET_INGRESS_DATA_FORMAT;
+		break;
+	case RMNET_IOCTL_GET_MRU:
+		ext.u.data = ndev->mtu;
+		break;
+	case RMNET_IOCTL_GET_SG_SUPPORT:
+		ext.u.data = 0;
+		break;
+	case RMNET_IOCTL_GET_EPID:
+		/* The interface id of the embedded data port */
+		ext.u.data = 1;
+		break;
+	case RMNET_IOCTL_GET_EP_PAIR:
+		ext.u.ipa_ep_pair.consumer_pipe_num = ipa_ndev->tx->id;
+		ext.u.ipa_ep_pair.producer_pipe_num = ipa_ndev->rx->id;
+		break;
+	case RMNET_IOCTL_GET_DRIVER_NAME:
+		strscpy(ext.u.if_name, ndev->name, sizeof(ext.u.if_name));
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	return copy_to_user(data, &ext, sizeof(ext)) ? -EFAULT : 0;
+}
+
+static int ipa_ndev_siocdevprivate(struct net_device *ndev, struct ifreq *ifr,
+				   void __user *data, int cmd)
+{
+	struct ipa_ndev *ipa_ndev = netdev_priv(ndev);
+	u32 val;
+
+	if (!ipa_ndev->tx)
+		return -EOPNOTSUPP;
+
+	netdev_dbg(ndev, "ioctl %#x\n", cmd);
+
+	switch (cmd) {
+	case RMNET_IOCTL_SET_LLP_IP:
+	case RMNET_IOCTL_SET_QOS_DISABLE:
+	case RMNET_IOCTL_OPEN:
+	case RMNET_IOCTL_CLOSE:
+	case RMNET_IOCTL_FLOW_ENABLE:
+	case RMNET_IOCTL_FLOW_DISABLE:
+	case RMNET_IOCTL_FLOW_SET_HNDL:
+		return 0;
+	case RMNET_IOCTL_SET_LLP_ETHERNET:
+	case RMNET_IOCTL_SET_QOS_ENABLE:
+		return -EINVAL;
+	case RMNET_IOCTL_GET_LLP:
+	case RMNET_IOCTL_GET_OPMODE:
+		val = RMNET_MODE_LLP_IP;
+		break;
+	case RMNET_IOCTL_GET_QOS:
+		val = 0;
+		break;
+	case RMNET_IOCTL_EXTENDED:
+		if (!ns_capable(dev_net(ndev)->user_ns, CAP_NET_ADMIN))
+			return -EPERM;
+		return ipa_ndev_ioctl_extended(ndev, data);
+	default:
+		return -EOPNOTSUPP;
+	}
+
+	return copy_to_user(data, &val, sizeof(val)) ? -EFAULT : 0;
+}
+
 static const struct net_device_ops ipa_ndev_ops = {
 	.ndo_open = ipa_ndev_open,
 	.ndo_stop = ipa_ndev_stop,
 	.ndo_start_xmit = ipa_ndev_start_xmit,
+	.ndo_siocdevprivate = ipa_ndev_siocdevprivate,
 };
 
 static void ipa_ndev_setup(struct net_device *ndev)
