@@ -279,29 +279,6 @@ static int apcs_register_mux_div(struct device *dev, int id, struct clk_hw **hws
 	if (ret)
 		return 0;
 
-	/*
-	 * The boot loader may leave the second mux on XO, which is not one of
-	 * the parents. The clock framework takes that for the first parent,
-	 * finds the rate already right and never programs the mux, so those
-	 * cores keep running at 19.2 MHz. On MSM8953 both muxes share the PLL
-	 * the boot CPU is running from, so it is safe to switch over here.
-	 */
-	if (!apcs_is_sdm632 && id == APCS_CPU4_CLK_SRC) {
-		u32 cfg, src;
-
-		ret = regmap_read(rmap, 0x4, &cfg);
-		if (ret)
-			return ret;
-
-		src = (cfg >> md->src_shift) & GENMASK(md->src_width - 1, 0);
-		if (src != apcs_mux_parent_map[APCS_PLL] &&
-		    src != apcs_mux_parent_map[GCC_PLL0]) {
-			ret = mux_div_set_src_div(md, apcs_mux_parent_map[APCS_PLL], 1);
-			if (ret)
-				return ret;
-		}
-	}
-
 	pdata[APCS_PLL].hw = hws[pll_id];
 	pdata[GCC_PLL0].fw_name = "gpll0";
 
@@ -448,6 +425,32 @@ static int apcs_msm8953_probe(struct platform_device *pdev)
 	ret = devm_of_clk_add_hw_provider(dev, of_clk_hw_onecell_get, data);
 	if (ret)
 		return ret;
+
+	/*
+	 * The boot loader may leave the second mux on XO, which is not one of
+	 * the parents. The clock framework takes that for the first parent,
+	 * finds the rate already right and never programs the mux, so those
+	 * cores keep running at 19.2 MHz. On MSM8953 both muxes share one PLL,
+	 * which is up and feeding the first mux by now.
+	 */
+	if (!apcs_is_sdm632) {
+		struct clk_regmap_mux_div *md = container_of(to_clk_regmap(data->hws[APCS_CPU4_CLK_SRC]),
+							     struct clk_regmap_mux_div, clkr);
+		u32 cfg, src;
+
+		ret = regmap_read(md->clkr.regmap, 0x4, &cfg);
+		if (ret)
+			return ret;
+
+		src = (cfg >> md->src_shift) & GENMASK(md->src_width - 1, 0);
+		dev_info(dev, "second CPU mux cfg %#x\n", cfg);
+		if (src != apcs_mux_parent_map[APCS_PLL] &&
+		    src != apcs_mux_parent_map[GCC_PLL0]) {
+			ret = mux_div_set_src_div(md, apcs_mux_parent_map[APCS_PLL], 1);
+			if (ret)
+				return ret;
+		}
+	}
 
 	return apcs_msm8953_icc_init(dev, data->hws[APCS_CCI_CLK]);
 }
