@@ -339,6 +339,14 @@
 	status = "okay";
 };
 
+&mpss {
+	firmware-name = "image/mba.mbn", "image/modem.mdt";
+};
+
+&wcnss {
+	firmware-name = "image/wcnss.mdt";
+};
+
 &wcnss_iris {
 	compatible = "qcom,wcn3680";
 };
