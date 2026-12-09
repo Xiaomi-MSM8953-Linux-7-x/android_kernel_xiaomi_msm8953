@@ -339,6 +339,10 @@
 	status = "okay";
 };
 
+&lpass {
+	firmware-name = "image/adsp.mdt";
+};
+
 &mpss {
 	firmware-name = "image/mba.mbn", "image/modem.mdt";
 };
