@@ -149,16 +149,17 @@ static int apcs_register_pll(struct device *dev, int id, struct clk_hw **hws)
 enum apcs_mux_parents {
 	APCS_PLL,
 	GCC_PLL0,
+	APCS_XO,
 };
 
 static const u32 apcs_mux_parent_map[] = {
 	[APCS_PLL] = 5,
 	[GCC_PLL0] = 4,
+	[APCS_XO] = 0,
 	/* [GCC_PLL2_EARLY_DIV] = 6
 	 * [APCS_PLL_POSTDIV] = 3
 	 * [GCC_PLL2] = 2,
 	 * [GCC_PLL4] = 1,
-	 * [XO] = 0,
 	 */
 };
 
@@ -281,6 +282,7 @@ static int apcs_register_mux_div(struct device *dev, int id, struct clk_hw **hws
 
 	pdata[APCS_PLL].hw = hws[pll_id];
 	pdata[GCC_PLL0].fw_name = "gpll0";
+	pdata[APCS_XO].fw_name = "osc";
 
 	hws[id] = &md->clkr.hw;
 
@@ -425,36 +427,6 @@ static int apcs_msm8953_probe(struct platform_device *pdev)
 	ret = devm_of_clk_add_hw_provider(dev, of_clk_hw_onecell_get, data);
 	if (ret)
 		return ret;
-
-	/*
-	 * The boot loader may leave the second mux on XO, which is not one of
-	 * the parents. The clock framework takes that for the first parent,
-	 * finds the rate already right and never programs the mux, so those
-	 * cores keep running at 19.2 MHz. On MSM8953 both muxes share one PLL,
-	 * which is up and feeding the first mux by now.
-	 */
-	if (!apcs_is_sdm632) {
-		struct clk_regmap_mux_div *md = container_of(to_clk_regmap(data->hws[APCS_CPU4_CLK_SRC]),
-							     struct clk_regmap_mux_div, clkr);
-		u32 cfg, src;
-
-		ret = regmap_read(md->clkr.regmap, 0x4, &cfg);
-		if (ret)
-			return ret;
-
-		src = (cfg >> md->src_shift) & GENMASK(md->src_width - 1, 0);
-		if (src != apcs_mux_parent_map[APCS_PLL] &&
-		    src != apcs_mux_parent_map[GCC_PLL0]) {
-			/* The divider is in half steps, 2 passes the rate on */
-			ret = mux_div_set_src_div(md, apcs_mux_parent_map[APCS_PLL], 2);
-			if (ret)
-				return ret;
-
-			/* A later set_rate() must not go back to the old source */
-			md->src = apcs_mux_parent_map[APCS_PLL];
-			md->div = 2;
-		}
-	}
 
 	return apcs_msm8953_icc_init(dev, data->hws[APCS_CCI_CLK]);
 }
