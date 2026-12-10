@@ -401,6 +401,17 @@ static int pm8941_pwrkey_probe(struct platform_device *pdev)
 				error);
 			return error;
 		}
+
+		/*
+		 * A reset that does not come through the reboot notifiers,
+		 * such as a panic or one the firmware does by itself, uses
+		 * the type the bootloader left, a hard reset that loses the
+		 * memory and the log in it. Have the warm reset the command
+		 * line asks for ready from the start.
+		 */
+		if (reboot_mode == REBOOT_WARM)
+			pm8941_reboot_notify(&pwrkey->reboot_notifier,
+					     SYS_RESTART, NULL);
 	}
 
 	wakeup = pwrkey->data->wakeup_source_default ||
