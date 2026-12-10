@@ -1868,6 +1868,15 @@ nodma:
 		goto fail;
 	}
 
+	/*
+	 * The reset above deasserts the interrupt of the core, but an
+	 * interrupt the bootloader left latched in the interrupt controller
+	 * stays pending and would be delivered, with nothing to service, as
+	 * soon as the first transfer enables the interrupt. Not every
+	 * interrupt controller can drop it: ignore those which cannot.
+	 */
+	irq_set_irqchip_state(qup->irq, IRQCHIP_STATE_PENDING, false);
+
 	hw_ver = readl(qup->base + QUP_HW_VERSION);
 	dev_dbg(qup->dev, "Revision %x\n", hw_ver);
 
