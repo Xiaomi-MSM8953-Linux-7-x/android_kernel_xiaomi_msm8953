@@ -164,10 +164,20 @@ static void mdp5_vid_encoder_enable(struct drm_encoder *encoder)
 	if (WARN_ON(mdp5_encoder->enabled))
 		return;
 
+	/*
+	 * Flush before the timing engine starts, as the downstream driver
+	 * does: with the engine stopped the flush takes effect at once, and
+	 * the first frame is made of what this modeset programmed. Flushed
+	 * after the start, the registers are only taken over at the first
+	 * vsync, and until then the engine runs on what the hardware has:
+	 * after a power collapse of the MDP that is the reset state, no
+	 * timings and source pipes at address zero.
+	 */
+	mdp5_ctl_commit(ctl, pipeline, mdp_ctl_flush_mask_encoder(intf), true);
+
 	spin_lock_irqsave(&mdp5_encoder->intf_lock, flags);
 	mdp5_write(mdp5_kms, REG_MDP5_INTF_TIMING_ENGINE_EN(intfn), 1);
 	spin_unlock_irqrestore(&mdp5_encoder->intf_lock, flags);
-	mdp5_ctl_commit(ctl, pipeline, mdp_ctl_flush_mask_encoder(intf), true);
 
 	mdp5_ctl_set_encoder_state(ctl, pipeline, true);
 
