@@ -485,6 +485,14 @@ vcodec_control_v3(struct venus_core *core, u32 session_type, bool enable)
 {
 	void __iomem *ctrl;
 
+	/*
+	 * The decoder and the encoder of a core with one vcodec are not
+	 * subcores with a power control of their own, even when the vcodec
+	 * has its clock and its power domain in their nodes.
+	 */
+	if (core->res->vcodec_num == 1)
+		return;
+
 	if (session_type == VIDC_SESSION_TYPE_DEC)
 		ctrl = core->wrapper_base + WRAPPER_VDEC_VCODEC_POWER_CONTROL;
 	else
