@@ -363,3 +363,5 @@
 	qcom,mbhc-vthreshold-high = <91 259 488 488 488>;
 	qcom,mbhc-vthreshold-low = <91 259 488 488 488>;
 };
+
+#include "msm8953-xiaomi-tissot-camera.dtsi"
