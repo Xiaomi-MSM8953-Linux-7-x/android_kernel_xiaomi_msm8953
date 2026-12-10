@@ -26,8 +26,11 @@
 #define NUM_MASTERS 2
 #define NUM_QUEUES 2
 
+/* ACPI headers may have defined these already, to the same values */
+#ifndef TRUE
 #define TRUE  1
 #define FALSE 0
+#endif
 
 #define CCI_PINCTRL_STATE_DEFAULT "cci_default"
 #define CCI_PINCTRL_STATE_SLEEP "cci_suspend"

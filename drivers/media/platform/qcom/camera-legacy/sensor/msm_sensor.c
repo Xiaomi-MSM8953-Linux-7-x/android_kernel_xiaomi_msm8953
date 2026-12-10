@@ -368,6 +368,7 @@ static long msm_sensor_subdev_do_ioctl(
 	switch (cmd) {
 	case VIDIOC_MSM_SENSOR_CFG32:
 		cmd = VIDIOC_MSM_SENSOR_CFG;
+		fallthrough;
 	default:
 		return msm_sensor_subdev_ioctl(sd, cmd, arg);
 	}

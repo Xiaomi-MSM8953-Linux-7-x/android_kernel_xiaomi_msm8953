@@ -10,6 +10,7 @@
  * GNU General Public License for more details.
  */
 
+#undef pr_fmt
 #define pr_fmt(fmt) "MSM-CPP-SOC %s:%d " fmt, __func__, __LINE__
 
 #ifdef CONFIG_COMMON_CLK_MSM

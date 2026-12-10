@@ -11,8 +11,6 @@ subdir-ccflags-y += -I$(CAMLG) \
 		    -I$(CAMLG)/msm_vb2 -I$(CAMLG)/camera -I$(CAMLG)/jpeg_10 \
 		    -I$(CAMLG)/fd -I$(CAMLG)/common
 subdir-ccflags-y += -include $(CAMLG)/compat/camlg_compat.h
-# Imported vendor code: its warnings are not errors, even with CONFIG_WERROR
-subdir-ccflags-y += -Wno-error
 ccflags-y += $(subdir-ccflags-y)
 
 obj-y += compat/gdsc_regulator.o compat/ion_compat.o compat/xiaomi_mach.o

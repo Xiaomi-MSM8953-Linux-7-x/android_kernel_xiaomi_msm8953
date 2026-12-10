@@ -9,6 +9,7 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  */
+#undef pr_fmt
 #define pr_fmt(fmt) "CAM-BUFMGR %s:%d " fmt, __func__, __LINE__
 
 #include "msm_generic_buf_mgr.h"
@@ -421,7 +422,8 @@ static int msm_buf_mngr_handle_cont_cmd(struct msm_buf_mngr_device *dev,
 			list_add_tail(&new_entry->entry, &dev->cont_qhead);
 		}
 		goto end;
-	} else if (cont_cmd->cmd == MSM_CAMERA_BUF_MNGR_CONT_UNMAP) {
+	} else {
+		/* MSM_CAMERA_BUF_MNGR_CONT_UNMAP: the range check left only it */
 		if (!list_empty(&dev->cont_qhead)) {
 			msm_buf_mngr_contq_listdel(dev, cont_cmd->session_id,
 				cont_cmd->stream_id, 1, cont_cmd->cnt);
@@ -482,7 +484,7 @@ static int msm_generic_buf_mngr_close(struct v4l2_subdev *sd,
 	return rc;
 }
 
-int legacy_msm_cam_buf_mgr_ops(unsigned int cmd, void *argp)
+static int legacy_msm_cam_buf_mgr_ops(unsigned int cmd, void *argp)
 {
 	int rc = 0;
 

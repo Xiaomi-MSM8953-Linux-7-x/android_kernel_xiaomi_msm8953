@@ -9,6 +9,7 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  */
+#undef pr_fmt
 #define pr_fmt(fmt) "CAM-SMMU %s:%d " fmt, __func__, __LINE__
 
 #include <linux/module.h>
@@ -465,7 +466,7 @@ static enum dma_data_direction cam_smmu_translate_dir(
 	return DMA_NONE;
 }
 
-void legacy_cam_smmu_reset_iommu_table(enum cam_smmu_init_dir ops)
+static void legacy_cam_smmu_reset_iommu_table(enum cam_smmu_init_dir ops)
 {
 	unsigned int i;
 	int j = 0;

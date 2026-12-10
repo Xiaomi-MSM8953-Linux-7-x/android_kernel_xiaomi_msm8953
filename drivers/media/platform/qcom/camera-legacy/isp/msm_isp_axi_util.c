@@ -399,7 +399,7 @@ void legacy_msm_isp_axi_reserve_wm(struct vfe_device *vfe_dev,
 	}
 }
 
-void legacy_msm_isp_axi_free_wm(struct msm_vfe_axi_shared_data *axi_data,
+static void legacy_msm_isp_axi_free_wm(struct msm_vfe_axi_shared_data *axi_data,
 	struct msm_vfe_axi_stream *stream_info)
 {
 	int i;
@@ -437,7 +437,7 @@ void legacy_msm_isp_axi_reserve_comp_mask(
 	return;
 }
 
-void legacy_msm_isp_axi_free_comp_mask(struct msm_vfe_axi_shared_data *axi_data,
+static void legacy_msm_isp_axi_free_comp_mask(struct msm_vfe_axi_shared_data *axi_data,
 	struct msm_vfe_axi_stream *stream_info)
 {
 	axi_data->composite_info[stream_info->comp_mask_index].
@@ -1175,7 +1175,7 @@ int legacy_msm_isp_calculate_framedrop(
 	return 0;
 }
 
-void legacy_msm_isp_calculate_bandwidth(
+static void legacy_msm_isp_calculate_bandwidth(
 	struct msm_vfe_axi_shared_data *axi_data,
 	struct msm_vfe_axi_stream *stream_info)
 {

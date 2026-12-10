@@ -77,7 +77,7 @@ static int msm_buf_check_head_sanity(struct msm_isp_bufq *bufq)
 	return rc;
 }
 
-struct msm_isp_bufq *legacy_msm_isp_get_bufq(
+static struct msm_isp_bufq *legacy_msm_isp_get_bufq(
 	struct msm_isp_buf_mgr *buf_mgr,
 	uint32_t bufq_handle)
 {

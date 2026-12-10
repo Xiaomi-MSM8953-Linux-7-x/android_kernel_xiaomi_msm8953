@@ -536,7 +536,7 @@ static int msm_isp_cfg_rdi(struct vfe_device *vfe_dev,
 	return rc;
 }
 
-int legacy_msm_isp_cfg_input(struct vfe_device *vfe_dev, void *arg)
+static int legacy_msm_isp_cfg_input(struct vfe_device *vfe_dev, void *arg)
 {
 	int rc = 0;
 	struct msm_vfe_input_cfg *input_cfg = arg;
@@ -2318,7 +2318,7 @@ void legacy_msm_isp_end_avtimer(void)
 	legacy_msm_isp_stop_avtimer();
 }
 #else
-void legacy_msm_isp_end_avtimer(void)
+static void legacy_msm_isp_end_avtimer(void)
 {
 	pr_err("AV Timer is not supported\n");
 }
@@ -2448,7 +2448,7 @@ void legacy_msm_isp_save_framedrop_values(struct vfe_device *vfe_dev,
 	}
 }
 
-void legacy_msm_isp_dump_irq_debug(void)
+static void legacy_msm_isp_dump_irq_debug(void)
 {
 	uint32_t index, count, i;
 

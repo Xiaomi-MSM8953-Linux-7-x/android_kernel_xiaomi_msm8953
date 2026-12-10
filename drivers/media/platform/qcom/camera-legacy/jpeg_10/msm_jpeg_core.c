@@ -109,7 +109,7 @@ int legacy_msm_jpeg_core_fe_buf_update(struct msm_jpeg_device *pgmn_dev,
 	return rc;
 }
 
-void *legacy_msm_jpeg_core_fe_pingpong_irq(int jpeg_irq_status,
+static void *legacy_msm_jpeg_core_fe_pingpong_irq(int jpeg_irq_status,
 	struct msm_jpeg_device *pgmn_dev)
 {
 	return legacy_msm_jpeg_hw_pingpong_irq(&pgmn_dev->fe_pingpong_buf);
@@ -152,7 +152,7 @@ int legacy_msm_jpeg_core_we_buf_reset(struct msm_jpeg_device *pgmn_dev,
 	return 0;
 }
 
-void *legacy_msm_jpeg_core_we_pingpong_irq(int jpeg_irq_status,
+static void *legacy_msm_jpeg_core_we_pingpong_irq(int jpeg_irq_status,
 	struct msm_jpeg_device *pgmn_dev)
 {
 	JPEG_DBG("%s:%d]\n", __func__, __LINE__);
@@ -160,7 +160,7 @@ void *legacy_msm_jpeg_core_we_pingpong_irq(int jpeg_irq_status,
 	return legacy_msm_jpeg_hw_pingpong_irq(&pgmn_dev->we_pingpong_buf);
 }
 
-void *legacy_msm_jpeg_core_framedone_irq(int jpeg_irq_status,
+static void *legacy_msm_jpeg_core_framedone_irq(int jpeg_irq_status,
 	struct msm_jpeg_device *pgmn_dev)
 {
 	struct msm_jpeg_hw_buf *buf_p;
@@ -179,7 +179,7 @@ void *legacy_msm_jpeg_core_framedone_irq(int jpeg_irq_status,
 	return buf_p;
 }
 
-void *legacy_msm_jpeg_core_reset_ack_irq(int jpeg_irq_status,
+static void *legacy_msm_jpeg_core_reset_ack_irq(int jpeg_irq_status,
 	struct msm_jpeg_device *pgmn_dev)
 {
 	/* @todo return the status back to legacy_msm_jpeg_core_reset */
@@ -187,7 +187,7 @@ void *legacy_msm_jpeg_core_reset_ack_irq(int jpeg_irq_status,
 	return NULL;
 }
 
-void *legacy_msm_jpeg_core_err_irq(int jpeg_irq_status,
+static void *legacy_msm_jpeg_core_err_irq(int jpeg_irq_status,
 	struct msm_jpeg_device *pgmn_dev)
 {
 	JPEG_PR_ERR("%s: Error %x\n", __func__, jpeg_irq_status);
@@ -196,7 +196,7 @@ void *legacy_msm_jpeg_core_err_irq(int jpeg_irq_status,
 
 static int (*msm_jpeg_irq_handler)(int, void *, void *);
 
-void legacy_msm_jpeg_core_return_buffers(struct msm_jpeg_device *pgmn_dev,
+static void legacy_msm_jpeg_core_return_buffers(struct msm_jpeg_device *pgmn_dev,
 	 int jpeg_irq_status)
 {
 	void *data = NULL;

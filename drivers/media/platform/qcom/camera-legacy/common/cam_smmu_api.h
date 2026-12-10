@@ -162,4 +162,16 @@ void legacy_cam_smmu_reg_client_page_fault_handler(int handle,
 		struct device *, unsigned long,
 		int, void*), void *token);
 
+/**
+ * @param handle: Handle to identify the CAM SMMU client (VFE, CPP, FD etc.)
+ * @param fault_addr: Address to look up among the mapped buffers
+ * @param start_addr: Start of the mapping the address lies in
+ * @param end_addr: End of the mapping the address lies in
+ * @param fd: fd of the buffer of that mapping
+ * @return Status of operation. Negative in case of error. Zero otherwise.
+ */
+int legacy_cam_smmu_query_vaddr_in_range(int handle,
+	unsigned long fault_addr, unsigned long *start_addr,
+	unsigned long *end_addr, int *fd);
+
 #endif /* _CAM_SMMU_API_H_ */

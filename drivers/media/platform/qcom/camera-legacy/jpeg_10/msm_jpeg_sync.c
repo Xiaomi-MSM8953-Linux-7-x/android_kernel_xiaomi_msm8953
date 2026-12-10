@@ -266,7 +266,7 @@ inline void legacy_msm_jpeg_q_cleanup(struct msm_jpeg_q *q_p)
 
 /*************** event queue ****************/
 
-int legacy_msm_jpeg_framedone_irq(struct msm_jpeg_device *pgmn_dev,
+static int legacy_msm_jpeg_framedone_irq(struct msm_jpeg_device *pgmn_dev,
 	struct msm_jpeg_core_buf *buf_in)
 {
 	int rc = 0;
@@ -355,24 +355,24 @@ static int __legacy_msm_jpeg_evt_get(struct msm_jpeg_device *pgmn_dev,
 	return 0;
 }
 
-int legacy_msm_jpeg_evt_get(struct msm_jpeg_device *pgmn_dev, void __user *to)
+static int legacy_msm_jpeg_evt_get(struct msm_jpeg_device *pgmn_dev, void __user *to)
 {
 	return __legacy_msm_jpeg_evt_get(pgmn_dev, to, false);
 }
 
-int legacy_msm_jpeg_evt_get_unblock(struct msm_jpeg_device *pgmn_dev)
+static int legacy_msm_jpeg_evt_get_unblock(struct msm_jpeg_device *pgmn_dev)
 {
 	JPEG_DBG("%s:%d] Enter\n", __func__, __LINE__);
 	legacy_msm_jpeg_q_unblock(&pgmn_dev->evt_q);
 	return 0;
 }
 
-void legacy_msm_jpeg_reset_ack_irq(struct msm_jpeg_device *pgmn_dev)
+static void legacy_msm_jpeg_reset_ack_irq(struct msm_jpeg_device *pgmn_dev)
 {
 	JPEG_DBG("%s:%d]\n", __func__, __LINE__);
 }
 
-void legacy_msm_jpeg_err_irq(struct msm_jpeg_device *pgmn_dev,
+static void legacy_msm_jpeg_err_irq(struct msm_jpeg_device *pgmn_dev,
 	int event)
 {
 	int rc = 0;
@@ -393,7 +393,7 @@ void legacy_msm_jpeg_err_irq(struct msm_jpeg_device *pgmn_dev,
 
 /*************** output queue ****************/
 
-int legacy_msm_jpeg_we_pingpong_irq(struct msm_jpeg_device *pgmn_dev,
+static int legacy_msm_jpeg_we_pingpong_irq(struct msm_jpeg_device *pgmn_dev,
 	struct msm_jpeg_core_buf *buf_in)
 {
 	int rc = 0;
@@ -463,12 +463,12 @@ static int __legacy_msm_jpeg_output_get(struct msm_jpeg_device *pgmn_dev,
 	return 0;
 }
 
-int legacy_msm_jpeg_output_get(struct msm_jpeg_device *pgmn_dev, void __user *to)
+static int legacy_msm_jpeg_output_get(struct msm_jpeg_device *pgmn_dev, void __user *to)
 {
 	return __legacy_msm_jpeg_output_get(pgmn_dev, to, false);
 }
 
-int legacy_msm_jpeg_output_get_unblock(struct msm_jpeg_device *pgmn_dev)
+static int legacy_msm_jpeg_output_get_unblock(struct msm_jpeg_device *pgmn_dev)
 {
 	JPEG_DBG("%s:%d] Enter\n", __func__, __LINE__);
 	legacy_msm_jpeg_q_unblock(&pgmn_dev->output_rtn_q);
@@ -566,14 +566,14 @@ static int __legacy_msm_jpeg_output_buf_enqueue(struct msm_jpeg_device *pgmn_dev
 	return 0;
 }
 
-int legacy_msm_jpeg_output_buf_enqueue(struct msm_jpeg_device *pgmn_dev, void __user *arg)
+static int legacy_msm_jpeg_output_buf_enqueue(struct msm_jpeg_device *pgmn_dev, void __user *arg)
 {
 	return __legacy_msm_jpeg_output_buf_enqueue(pgmn_dev, arg, false);
 }
 
 /*************** input queue ****************/
 
-int legacy_msm_jpeg_fe_pingpong_irq(struct msm_jpeg_device *pgmn_dev,
+static int legacy_msm_jpeg_fe_pingpong_irq(struct msm_jpeg_device *pgmn_dev,
 	struct msm_jpeg_core_buf *buf_in)
 {
 	struct msm_jpeg_core_buf *buf_out;
@@ -639,12 +639,12 @@ static int __legacy_msm_jpeg_input_get(struct msm_jpeg_device *pgmn_dev,
 	return 0;
 }
 
-int legacy_msm_jpeg_input_get(struct msm_jpeg_device *pgmn_dev, void __user *to)
+static int legacy_msm_jpeg_input_get(struct msm_jpeg_device *pgmn_dev, void __user *to)
 {
 	return __legacy_msm_jpeg_input_get(pgmn_dev, to, false);
 }
 
-int legacy_msm_jpeg_input_get_unblock(struct msm_jpeg_device *pgmn_dev)
+static int legacy_msm_jpeg_input_get_unblock(struct msm_jpeg_device *pgmn_dev)
 {
 	JPEG_DBG("%s:%d] Enter\n", __func__, __LINE__);
 	legacy_msm_jpeg_q_unblock(&pgmn_dev->input_rtn_q);
@@ -732,12 +732,12 @@ static int __legacy_msm_jpeg_input_buf_enqueue(struct msm_jpeg_device *pgmn_dev,
 	return 0;
 }
 
-int legacy_msm_jpeg_input_buf_enqueue(struct msm_jpeg_device *pgmn_dev, void __user *arg)
+static int legacy_msm_jpeg_input_buf_enqueue(struct msm_jpeg_device *pgmn_dev, void __user *arg)
 {
 	return __legacy_msm_jpeg_input_buf_enqueue(pgmn_dev, arg, false);
 }
 
-int legacy_msm_jpeg_irq(int event, void *context, void *data)
+static int legacy_msm_jpeg_irq(int event, void *context, void *data)
 {
 	struct msm_jpeg_device *pgmn_dev =
 		(struct msm_jpeg_device *) context;
@@ -861,7 +861,7 @@ int legacy___msm_jpeg_release(struct msm_jpeg_device *pgmn_dev)
 	return 0;
 }
 
-int legacy_msm_jpeg_ioctl_hw_cmd(struct msm_jpeg_device *pgmn_dev,
+static int legacy_msm_jpeg_ioctl_hw_cmd(struct msm_jpeg_device *pgmn_dev,
 	void * __user arg)
 {
 	struct msm_jpeg_hw_cmd hw_cmd;
@@ -891,7 +891,7 @@ int legacy_msm_jpeg_ioctl_hw_cmd(struct msm_jpeg_device *pgmn_dev,
 	return 0;
 }
 
-int legacy_msm_jpeg_ioctl_hw_cmds(struct msm_jpeg_device *pgmn_dev,
+static int legacy_msm_jpeg_ioctl_hw_cmds(struct msm_jpeg_device *pgmn_dev,
 	void * __user arg)
 {
 	int is_copy_to_user;
@@ -944,7 +944,7 @@ int legacy_msm_jpeg_ioctl_hw_cmds(struct msm_jpeg_device *pgmn_dev,
 	return 0;
 }
 
-int legacy_msm_jpeg_start(struct msm_jpeg_device *pgmn_dev, void * __user arg,
+static int legacy_msm_jpeg_start(struct msm_jpeg_device *pgmn_dev, void * __user arg,
 	int (*hw_ioctl)(struct msm_jpeg_device *, void * __user))
 {
 	struct msm_jpeg_core_buf *buf_out;
@@ -1027,12 +1027,12 @@ static int __legacy_msm_jpeg_ioctl_reset(struct msm_jpeg_device *pgmn_dev,
 	return rc;
 }
 
-int legacy_msm_jpeg_ioctl_reset(struct msm_jpeg_device *pgmn_dev, void __user *arg)
+static int legacy_msm_jpeg_ioctl_reset(struct msm_jpeg_device *pgmn_dev, void __user *arg)
 {
 	return __legacy_msm_jpeg_ioctl_reset(pgmn_dev, arg, false);
 }
 
-int legacy_msm_jpeg_ioctl_test_dump_region(struct msm_jpeg_device *pgmn_dev,
+static int legacy_msm_jpeg_ioctl_test_dump_region(struct msm_jpeg_device *pgmn_dev,
 	unsigned long arg)
 {
 	JPEG_DBG("%s:%d] Enter\n", __func__, __LINE__);
@@ -1040,7 +1040,7 @@ int legacy_msm_jpeg_ioctl_test_dump_region(struct msm_jpeg_device *pgmn_dev,
 	return 0;
 }
 
-int legacy_msm_jpeg_ioctl_set_clk_rate(struct msm_jpeg_device *pgmn_dev,
+static int legacy_msm_jpeg_ioctl_set_clk_rate(struct msm_jpeg_device *pgmn_dev,
 	void * __user arg)
 {
 	long clk_rate;
@@ -1070,7 +1070,7 @@ int legacy_msm_jpeg_ioctl_set_clk_rate(struct msm_jpeg_device *pgmn_dev,
 	return 0;
 }
 #ifdef CONFIG_COMPAT
-int legacy_msm_jpeg_get_ctrl_cmd32(struct msm_jpeg_ctrl_cmd *ctrl_cmd,
+static int legacy_msm_jpeg_get_ctrl_cmd32(struct msm_jpeg_ctrl_cmd *ctrl_cmd,
 	void __user  *arg)
 {
 	struct msm_jpeg_ctrl_cmd32 ctrl_cmd32;
@@ -1087,7 +1087,7 @@ int legacy_msm_jpeg_get_ctrl_cmd32(struct msm_jpeg_ctrl_cmd *ctrl_cmd,
 
 	return 0;
 }
-int legacy_msm_jpeg_put_ctrl_cmd32(struct msm_jpeg_ctrl_cmd *ctrl_cmd,
+static int legacy_msm_jpeg_put_ctrl_cmd32(struct msm_jpeg_ctrl_cmd *ctrl_cmd,
 	void __user  *arg)
 {
 	struct msm_jpeg_ctrl_cmd32 ctrl_cmd32;
@@ -1107,7 +1107,7 @@ int legacy_msm_jpeg_put_ctrl_cmd32(struct msm_jpeg_ctrl_cmd *ctrl_cmd,
 	return 0;
 }
 
-int legacy_msm_jpeg_get_jpeg_buf32(struct msm_jpeg_buf *jpeg_buf,
+static int legacy_msm_jpeg_get_jpeg_buf32(struct msm_jpeg_buf *jpeg_buf,
 	void __user  *arg)
 {
 	struct msm_jpeg_buf32 jpeg_buf32;
@@ -1132,7 +1132,7 @@ int legacy_msm_jpeg_get_jpeg_buf32(struct msm_jpeg_buf *jpeg_buf,
 
 	return 0;
 }
-int legacy_msm_jpeg_put_jpeg_buf32(struct msm_jpeg_buf *jpeg_buf,
+static int legacy_msm_jpeg_put_jpeg_buf32(struct msm_jpeg_buf *jpeg_buf,
 	void __user  *arg)
 {
 	struct msm_jpeg_buf32 jpeg_buf32;
@@ -1159,7 +1159,7 @@ int legacy_msm_jpeg_put_jpeg_buf32(struct msm_jpeg_buf *jpeg_buf,
 	return 0;
 }
 
-int legacy_msm_jpeg_put_hw_cmd32(void __user *arg,
+static int legacy_msm_jpeg_put_hw_cmd32(void __user *arg,
 	struct msm_jpeg_hw_cmd *phw_cmd, int copy)
 {
 	struct msm_jpeg_hw_cmd32 hw_cmd32;
@@ -1183,7 +1183,7 @@ int legacy_msm_jpeg_put_hw_cmd32(void __user *arg,
 
 	return 0;
 }
-int legacy_msm_jpeg_get_hw_cmd32(struct msm_jpeg_hw_cmd *phw_cmd,
+static int legacy_msm_jpeg_get_hw_cmd32(struct msm_jpeg_hw_cmd *phw_cmd,
 	void __user *arg, int copy)
 {
 	struct msm_jpeg_hw_cmd32 hw_cmd32;
@@ -1206,7 +1206,7 @@ int legacy_msm_jpeg_get_hw_cmd32(struct msm_jpeg_hw_cmd *phw_cmd,
 
 	return 0;
 }
-int legacy_msm_jpeg_ioctl_hw_cmds32(struct msm_jpeg_device *pgmn_dev,
+static int legacy_msm_jpeg_ioctl_hw_cmds32(struct msm_jpeg_device *pgmn_dev,
 	void __user *arg)
 {
 	int is_copy_to_user;
@@ -1286,7 +1286,7 @@ int legacy_msm_jpeg_ioctl_hw_cmds32(struct msm_jpeg_device *pgmn_dev,
 
 	return 0;
 }
-int legacy_msm_jpeg_ioctl_hw_cmd32(struct msm_jpeg_device *pgmn_dev,
+static int legacy_msm_jpeg_ioctl_hw_cmd32(struct msm_jpeg_device *pgmn_dev,
 		void * __user arg)
 {
 	struct msm_jpeg_hw_cmd hw_cmd;

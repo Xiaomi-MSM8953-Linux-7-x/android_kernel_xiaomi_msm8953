@@ -11,6 +11,7 @@
  *
  */
 
+#undef pr_fmt
 #define pr_fmt(fmt) "%s:%d " fmt, __func__, __LINE__
 
 #include <linux/led-class-flash.h>
@@ -31,8 +32,10 @@ DEFINE_MSM_MUTEX(msm_flash_mutex);
 static struct v4l2_file_operations msm_flash_v4l2_subdev_fops;
 static struct led_trigger *torch_trigger;
 
-#if IS_ENABLED(CONFIG_MACH_XIAOMI_MSM8953)
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
 static struct msm_flash_ctrl_t *flashlight_ctrl;
+#endif
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_MSM8953)
 static unsigned char flashlight_brightness_value;
 #endif
 
@@ -83,7 +86,7 @@ static struct msm_camera_i2c_fn_t msm_sensor_cci_func_tbl = {
 	.i2c_poll =  legacy_msm_camera_cci_i2c_poll,
 };
 
-void legacy_msm_torch_brightness_set(struct led_classdev *led_cdev,
+static void legacy_msm_torch_brightness_set(struct led_classdev *led_cdev,
 				enum led_brightness value)
 {
 	if (!torch_trigger) {
@@ -112,7 +115,7 @@ static struct led_classdev msm_torch_led[MAX_LED_TRIGGERS] = {
 	},
 };
 
-#if IS_ENABLED(CONFIG_MACH_XIAOMI_MSM8953)
+#if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
 static void msm_flashlight_brightness_vince_set(struct led_classdev *led_cdev,
 		enum led_brightness value)
 {
@@ -157,10 +160,10 @@ static struct led_classdev msm_pmic_flashlight_led = {
        .brightness     = LED_OFF,
 };
 
-int32_t msm_flashlight_create_classdev(struct platform_device *pdev,
+static int32_t msm_flashlight_create_classdev(struct platform_device *pdev,
 		void *data)
 {
-	int32_t i, rc = 0;
+	int32_t rc = 0;
 	struct msm_flash_ctrl_t *fctrl = (struct msm_flash_ctrl_t *)data;
 
 	if (!fctrl) {
@@ -172,7 +175,7 @@ int32_t msm_flashlight_create_classdev(struct platform_device *pdev,
 
 	rc = led_classdev_register(&pdev->dev, &msm_pmic_flashlight_led);
 	if (rc) {
-		pr_err("Failed to register %d led dev. rc = %d\n", i, rc);
+		pr_err("Failed to register flashlight led dev. rc = %d\n", rc);
 		return rc;
 	}
 	return 0;
@@ -478,14 +481,6 @@ static int32_t msm_flash_i2c_release(
 	struct msm_flash_ctrl_t *flash_ctrl)
 {
 	int32_t rc = 0;
-
-	if ((&flash_ctrl->power_info == NULL) ||
-		(&flash_ctrl->flash_i2c_client == NULL)) {
-		pr_err("%s:%d failed: %pK %pK\n",
-			__func__, __LINE__, &flash_ctrl->power_info,
-			&flash_ctrl->flash_i2c_client);
-		return -EINVAL;
-	}
 
 	rc = legacy_msm_camera_power_down(&flash_ctrl->power_info,
 		flash_ctrl->flash_device_type,

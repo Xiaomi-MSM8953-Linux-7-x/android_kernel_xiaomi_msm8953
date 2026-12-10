@@ -12,6 +12,7 @@
  *
  */
 
+#undef pr_fmt
 #define pr_fmt(fmt) "%s:%d " fmt, __func__, __LINE__
 
 #include <linux/module.h>
@@ -62,7 +63,7 @@ struct gpio_flash_led_pinctrl {
 
 static struct gpio_flash_led_pinctrl front_pinctrl;
 
-void msm_subtorch_brightness_set(struct led_classdev *led_cdev,
+static void msm_subtorch_brightness_set(struct led_classdev *led_cdev,
 				enum led_brightness value)
 {
 	uint16_t i = 0;

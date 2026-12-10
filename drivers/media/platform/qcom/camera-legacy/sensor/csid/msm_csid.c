@@ -58,8 +58,10 @@
 #define SOF_DEBUG_ENABLE                     1
 #define SOF_DEBUG_DISABLE                    0
 
+#ifndef TRUE
 #define TRUE   1
 #define FALSE  0
+#endif
 
 #define MAX_LANE_COUNT 4
 #define CSID_TIMEOUT msecs_to_jiffies(100)

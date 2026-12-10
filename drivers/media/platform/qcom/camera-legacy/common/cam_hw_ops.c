@@ -10,6 +10,7 @@
  * GNU General Public License for more details.
  */
 
+#undef pr_fmt
 #define pr_fmt(fmt) "CAM-AHB %s:%d " fmt, __func__, __LINE__
 #define TRUE   1
 #include <linux/module.h>
@@ -50,7 +51,7 @@ struct cam_ahb_client_data {
 
 static struct cam_ahb_client_data data;
 
-int legacy_get_vector_index(char *name)
+static int legacy_get_vector_index(char *name)
 {
 	int i = 0, rc = -1;
 
@@ -213,7 +214,7 @@ err1:
 }
 EXPORT_SYMBOL(legacy_cam_ahb_clk_init);
 
-int legacy_cam_consolidate_ahb_vote(enum cam_ahb_clk_client id,
+static int legacy_cam_consolidate_ahb_vote(enum cam_ahb_clk_client id,
 	enum cam_ahb_clk_vote vote)
 {
 	int i = 0;

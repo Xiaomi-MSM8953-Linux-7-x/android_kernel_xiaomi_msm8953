@@ -841,7 +841,7 @@ static long camera_handle_internal_compat_ioctl(struct file *file,
 	return rc;
 }
 
-long legacy_camera_v4l2_compat_ioctl(struct file *file, unsigned int cmd,
+static long legacy_camera_v4l2_compat_ioctl(struct file *file, unsigned int cmd,
 	unsigned long arg)
 {
 	long ret = 0;

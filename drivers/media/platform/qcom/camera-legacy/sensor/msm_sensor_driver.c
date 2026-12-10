@@ -13,6 +13,7 @@
 #define SENSOR_DRIVER_I2C "camera"
 /* Header file declaration */
 #include "msm_sensor.h"
+#include "msm_sensor_driver.h"
 #include "msm_sd.h"
 #include "camera.h"
 #include "msm_cci.h"

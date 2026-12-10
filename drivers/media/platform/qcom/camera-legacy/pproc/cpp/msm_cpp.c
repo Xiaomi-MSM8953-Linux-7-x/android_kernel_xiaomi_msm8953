@@ -10,6 +10,7 @@
  * GNU General Public License for more details.
  */
 
+#undef pr_fmt
 #define pr_fmt(fmt) "MSM-CPP %s:%d " fmt, __func__, __LINE__
 
 
@@ -229,7 +230,7 @@ static int msm_cpp_update_bandwidth(struct cpp_device *cpp_dev,
 	return 0;
 }
 
-void legacy_msm_cpp_deinit_bandwidth_mgr(struct cpp_device *cpp_dev)
+static void legacy_msm_cpp_deinit_bandwidth_mgr(struct cpp_device *cpp_dev)
 {
 	int rc = 0;
 
@@ -901,7 +902,7 @@ err:
 	return IRQ_HANDLED;
 }
 
-void legacy_msm_cpp_do_tasklet(unsigned long data)
+static void legacy_msm_cpp_do_tasklet(unsigned long data)
 {
 	unsigned long flags;
 	uint32_t irq_status;
@@ -1218,7 +1219,7 @@ end:
 	return rc;
 }
 
-int32_t legacy_msm_cpp_reset_vbif_clients(struct cpp_device *cpp_dev)
+static int32_t legacy_msm_cpp_reset_vbif_clients(struct cpp_device *cpp_dev)
 {
 	uint32_t i;
 
@@ -1246,7 +1247,7 @@ int32_t msm_cpp_reset_vbif_and_load_fw(struct cpp_device *cpp_dev)
 	return rc;
 }
 
-int legacy_cpp_vbif_error_handler(void *dev, uint32_t vbif_error)
+static int legacy_cpp_vbif_error_handler(void *dev, uint32_t vbif_error)
 {
 	struct cpp_device *cpp_dev = NULL;
 
@@ -2770,7 +2771,7 @@ static int msm_cpp_cfg(struct cpp_device *cpp_dev,
 	return rc;
 }
 
-void legacy_msm_cpp_clean_queue(struct cpp_device *cpp_dev)
+static void legacy_msm_cpp_clean_queue(struct cpp_device *cpp_dev)
 {
 	struct msm_queue_cmd *frame_qcmd = NULL;
 	struct msm_cpp_frame_info_t *processed_frame = NULL;
@@ -2912,7 +2913,7 @@ static int msm_cpp_validate_ioctl_input(unsigned int cmd, void *arg,
 	return 0;
 }
 
-long legacy_msm_cpp_subdev_ioctl(struct v4l2_subdev *sd,
+static long legacy_msm_cpp_subdev_ioctl(struct v4l2_subdev *sd,
 			unsigned int cmd, void *arg)
 {
 	struct cpp_device *cpp_dev = NULL;
@@ -3446,14 +3447,14 @@ STREAM_BUFF_END:
 	return rc;
 }
 
-int legacy_msm_cpp_subscribe_event(struct v4l2_subdev *sd, struct v4l2_fh *fh,
+static int legacy_msm_cpp_subscribe_event(struct v4l2_subdev *sd, struct v4l2_fh *fh,
 	struct v4l2_event_subscription *sub)
 {
 	CPP_DBG("Called\n");
 	return v4l2_event_subscribe(fh, sub, MAX_CPP_V4l2_EVENTS, NULL);
 }
 
-int legacy_msm_cpp_unsubscribe_event(struct v4l2_subdev *sd, struct v4l2_fh *fh,
+static int legacy_msm_cpp_unsubscribe_event(struct v4l2_subdev *sd, struct v4l2_fh *fh,
 	struct v4l2_event_subscription *sub)
 {
 	CPP_DBG("Called\n");

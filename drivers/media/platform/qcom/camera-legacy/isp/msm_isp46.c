@@ -87,12 +87,12 @@ static uint8_t stats_pingpong_offset_map[] = {
 
 #define VFE46_CLK_IDX 2
 
-uint32_t legacy_msm_vfe46_ub_reg_offset(struct vfe_device *vfe_dev, int wm_idx)
+static uint32_t legacy_msm_vfe46_ub_reg_offset(struct vfe_device *vfe_dev, int wm_idx)
 {
 	return (VFE46_WM_BASE(wm_idx) + 0x10);
 }
 
-uint32_t legacy_msm_vfe46_get_ub_size(struct vfe_device *vfe_dev)
+static uint32_t legacy_msm_vfe46_get_ub_size(struct vfe_device *vfe_dev)
 {
 	if (vfe_dev->pdev->id == ISP_VFE0)
 		return MSM_ISP46_TOTAL_IMAGE_UB_VFE0;

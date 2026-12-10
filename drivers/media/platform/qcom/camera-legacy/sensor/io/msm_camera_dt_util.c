@@ -1383,7 +1383,7 @@ int legacy_msm_camera_pinctrl_init(
 	return 0;
 }
 
-int legacy_msm_cam_sensor_handle_reg_gpio(int seq_val,
+static int legacy_msm_cam_sensor_handle_reg_gpio(int seq_val,
 	struct msm_camera_gpio_conf *gconf, int val) {
 
 	int gpio_offset = -1;

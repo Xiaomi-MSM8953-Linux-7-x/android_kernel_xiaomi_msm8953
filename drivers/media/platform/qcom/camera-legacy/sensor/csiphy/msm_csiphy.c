@@ -644,7 +644,7 @@ static int msm_csiphy_lane_config(struct csiphy_device *csiphy_dev,
 	return rc;
 }
 
-void legacy_msm_csiphy_disable_irq(
+static void legacy_msm_csiphy_disable_irq(
 	struct csiphy_device *csiphy_dev)
 {
 	void __iomem *csiphybase;

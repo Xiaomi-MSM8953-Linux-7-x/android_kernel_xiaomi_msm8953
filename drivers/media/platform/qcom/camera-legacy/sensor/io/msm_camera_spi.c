@@ -111,7 +111,7 @@ static void msm_camera_set_addr(uint32_t addr, uint8_t addr_len,
   * @data will be ignored, and read results will be in @rx.
   * @tx, @rx also can be used for repeated transfers to improve performance.
   */
-int32_t legacy_msm_camera_spi_tx_helper(struct msm_camera_i2c_client *client,
+static int32_t legacy_msm_camera_spi_tx_helper(struct msm_camera_i2c_client *client,
 	struct msm_camera_spi_inst *inst, uint32_t addr, uint8_t *data,
 	uint32_t num_byte, char *tx, char *rx)
 {
@@ -171,7 +171,7 @@ out:
 	return rc;
 }
 
-int32_t legacy_msm_camera_spi_tx_read(struct msm_camera_i2c_client *client,
+static int32_t legacy_msm_camera_spi_tx_read(struct msm_camera_i2c_client *client,
 	struct msm_camera_spi_inst *inst, uint32_t addr, uint8_t *data,
 	uint32_t num_byte, char *tx, char *rx)
 {
@@ -575,7 +575,7 @@ int32_t legacy_msm_camera_spi_write_table(struct msm_camera_i2c_client *client,
 	client->addr_type = client_addr_type;
 	return rc;
 }
-uint32_t legacy_msm_get_burst_size(struct msm_camera_i2c_reg_array *reg_setting,
+static uint32_t legacy_msm_get_burst_size(struct msm_camera_i2c_reg_array *reg_setting,
 	uint32_t reg_size, uint32_t index, uint16_t burst_addr)
 {
 	uint32_t i;
@@ -590,7 +590,7 @@ uint32_t legacy_msm_get_burst_size(struct msm_camera_i2c_reg_array *reg_setting,
 }
 
 #ifdef SPI_DYNAMIC_ALLOC
-int32_t legacy_msm_camera_spi_send_burst(struct msm_camera_i2c_client *client,
+static int32_t legacy_msm_camera_spi_send_burst(struct msm_camera_i2c_client *client,
 	struct msm_camera_i2c_reg_array *reg_setting, uint32_t reg_size,
 	struct msm_camera_burst_info *info,
 	enum msm_camera_i2c_data_type data_type)

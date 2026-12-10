@@ -157,12 +157,12 @@ static struct msm_bus_scale_pdata msm_isp_bus_client_pdata = {
 	0
 };
 
-uint32_t legacy_msm_vfe47_ub_reg_offset(struct vfe_device *vfe_dev, int wm_idx)
+static uint32_t legacy_msm_vfe47_ub_reg_offset(struct vfe_device *vfe_dev, int wm_idx)
 {
 	return (VFE47_WM_BASE(wm_idx) + 0x18);
 }
 
-uint32_t legacy_msm_vfe47_get_ub_size(struct vfe_device *vfe_dev)
+static uint32_t legacy_msm_vfe47_get_ub_size(struct vfe_device *vfe_dev)
 {
 	if (vfe_dev->pdev->id == ISP_VFE0)
 		return MSM_ISP47_TOTAL_IMAGE_UB_VFE0;
@@ -1102,7 +1102,7 @@ int legacy_msm_vfe47_start_fetch_engine(struct vfe_device *vfe_dev,
 	return 0;
 }
 
-int legacy_msm_vfe47_start_fetch_engine_multi_pass(struct vfe_device *vfe_dev,
+static int legacy_msm_vfe47_start_fetch_engine_multi_pass(struct vfe_device *vfe_dev,
 	void *arg)
 {
 	int rc = 0;

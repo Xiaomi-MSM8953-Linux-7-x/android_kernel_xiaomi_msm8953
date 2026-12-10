@@ -927,6 +927,11 @@ struct msm_isp_ahb_clk_cfg {
 #define V4L2_PIX_FMT_META10 v4l2_fourcc('Q', 'M', '1', '0')
 #define V4L2_PIX_FMT_SBGGR14 v4l2_fourcc('B', 'G', '1', '4') /* 14 BGBG.GRGR.*/
 #define V4L2_PIX_FMT_SGBRG14 v4l2_fourcc('G', 'B', '1', '4') /* 14 GBGB.RGRG.*/
+/*
+ * videodev2.h has an SGRBG14 of its own by now, as 'GR14'. The camera_v2
+ * userspace was built with the value below.
+ */
+#undef V4L2_PIX_FMT_SGRBG14
 #define V4L2_PIX_FMT_SGRBG14 v4l2_fourcc('B', 'A', '1', '4') /* 14 GRGR.BGBG.*/
 #define V4L2_PIX_FMT_SRGGB14 v4l2_fourcc('R', 'G', '1', '4') /* 14 RGRG.GBGB.*/
 

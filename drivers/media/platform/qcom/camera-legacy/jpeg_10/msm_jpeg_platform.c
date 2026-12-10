@@ -33,7 +33,7 @@
 #define JPEG_DT_PROP_CNT 2
 
 
-int legacy_msm_jpeg_get_clock_index(struct msm_jpeg_device *pgmn_dev,
+static int legacy_msm_jpeg_get_clock_index(struct msm_jpeg_device *pgmn_dev,
 	const char *clk_name)
 {
 	uint32_t i = 0;

@@ -353,7 +353,7 @@ void legacy_msm_isp_process_stats_irq(struct vfe_device *vfe_dev,
 	}
 }
 
-int legacy_msm_isp_stats_create_stream(struct vfe_device *vfe_dev,
+static int legacy_msm_isp_stats_create_stream(struct vfe_device *vfe_dev,
 	struct msm_vfe_stats_stream_request_cmd *stream_req_cmd)
 {
 	int rc = -1;

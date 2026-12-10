@@ -119,7 +119,7 @@ u32 legacy_msm_camera_io_r_mb(void __iomem *addr)
 	return data;
 }
 
-void legacy_msm_camera_io_memcpy_toio(void __iomem *dest_addr,
+static void legacy_msm_camera_io_memcpy_toio(void __iomem *dest_addr,
 	void __iomem *src_addr, u32 len)
 {
 	int i;
