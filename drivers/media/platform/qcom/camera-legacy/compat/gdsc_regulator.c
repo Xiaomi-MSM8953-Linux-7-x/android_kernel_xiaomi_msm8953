@@ -49,10 +49,33 @@ static int camlg_gdsc_is_enabled(struct regulator_dev *rdev)
 	return gdsc->enabled;
 }
 
+/*
+ * The mode of a downstream GDSC regulator is its hardware trigger:
+ * REGULATOR_MODE_FAST hands the collapse of the GDSC to a signal of the
+ * hardware block, REGULATOR_MODE_NORMAL leaves it to the enable bit. The
+ * power domains behind these regulators are under software control at all
+ * times: gdsc_init() switches the trigger off and none of the camera GDSCs
+ * of MSM8953 has the HW_CTRL flag that would switch it on again. That is
+ * what the CPP driver asks for around loading its firmware, so there is
+ * nothing to do but to say so. The regulator core does not get as far as
+ * set_mode() for the mode get_mode() returns.
+ */
+static unsigned int camlg_gdsc_get_mode(struct regulator_dev *rdev)
+{
+	return REGULATOR_MODE_NORMAL;
+}
+
+static int camlg_gdsc_set_mode(struct regulator_dev *rdev, unsigned int mode)
+{
+	return mode == REGULATOR_MODE_NORMAL ? 0 : -EINVAL;
+}
+
 static const struct regulator_ops camlg_gdsc_ops = {
 	.enable = camlg_gdsc_enable,
 	.disable = camlg_gdsc_disable,
 	.is_enabled = camlg_gdsc_is_enabled,
+	.set_mode = camlg_gdsc_set_mode,
+	.get_mode = camlg_gdsc_get_mode,
 };
 
 static int camlg_gdsc_probe(struct platform_device *pdev)
