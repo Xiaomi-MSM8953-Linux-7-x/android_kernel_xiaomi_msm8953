@@ -13,6 +13,7 @@
 
 #define pr_fmt(fmt) "%s:%d " fmt, __func__, __LINE__
 
+#include <linux/led-class-flash.h>
 #include <linux/module.h>
 #include <linux/of_gpio.h>
 #include "msm_flash.h"
@@ -497,12 +498,86 @@ static int32_t msm_flash_i2c_release(
 	return 0;
 }
 
+/*
+ * Drive mainline flash LEDs, named by the "leds" property of the node, in
+ * place of the msm LED triggers: low is the torch, at a brightness in
+ * proportion to the current asked for, high a flash strobe. Each LED takes
+ * its own current, as the triggers did: one that is asked for no current
+ * stays off, unless that would leave all of them off.
+ */
+enum { MSM_FLASH_LED_OFF, MSM_FLASH_LED_TORCH, MSM_FLASH_LED_FLASH };
+
+static int32_t msm_flash_led_set(struct msm_flash_ctrl_t *fctrl, int mode,
+				 const int32_t *req)
+{
+	bool flash = mode == MSM_FLASH_LED_FLASH;
+	uint32_t ma[MAX_LED_TRIGGERS] = { 0 };
+	uint32_t *op = flash ? fctrl->flash_op_current : fctrl->torch_op_current;
+	uint32_t *max = flash ? fctrl->flash_max_current :
+				fctrl->torch_max_current;
+	struct led_classdev_flash *fled;
+	struct led_classdev *cdev;
+	unsigned int brightness;
+	bool any = false;
+	int32_t rc = 0;
+	int ret;
+	int i;
+
+	for (i = 0; i < fctrl->num_leds; i++) {
+		cdev = fctrl->led[i];
+		if (cdev->flags & LED_DEV_CAP_FLASH)
+			led_set_flash_strobe(lcdev_to_flcdev(cdev), false);
+		led_set_brightness_sync(cdev, LED_OFF);
+	}
+
+	if (mode == MSM_FLASH_LED_OFF)
+		return 0;
+
+	for (i = 0; i < fctrl->num_leds; i++) {
+		if (req[i] >= 0 && req[i] < max[i])
+			ma[i] = req[i];
+		else
+			ma[i] = op[i];
+		any |= ma[i] != 0;
+	}
+
+	for (i = 0; i < fctrl->num_leds; i++) {
+		cdev = fctrl->led[i];
+		if (!any)
+			ma[i] = op[i];
+		if (!ma[i])
+			continue;
+
+		if (flash) {
+			if (!(cdev->flags & LED_DEV_CAP_FLASH)) {
+				rc = -EINVAL;
+				continue;
+			}
+			fled = lcdev_to_flcdev(cdev);
+			led_set_flash_brightness(fled, ma[i] * 1000);
+			ret = led_set_flash_strobe(fled, true);
+		} else {
+			brightness = DIV_ROUND_UP(ma[i] * cdev->max_brightness,
+						  max[i]);
+			ret = led_set_brightness_sync(cdev,
+				clamp(brightness, 1U, cdev->max_brightness));
+		}
+		if (ret < 0)
+			rc = ret;
+	}
+
+	return rc;
+}
+
 static int32_t msm_flash_off(struct msm_flash_ctrl_t *flash_ctrl,
 	struct msm_flash_cfg_data_t *flash_data)
 {
 	int32_t i = 0;
 
 	CDBG("Enter\n");
+
+	if (flash_ctrl->num_leds)
+		return msm_flash_led_set(flash_ctrl, MSM_FLASH_LED_OFF, NULL);
 
 	for (i = 0; i < flash_ctrl->flash_num_sources; i++)
 		if (flash_ctrl->flash_trigger[i])
@@ -696,6 +771,10 @@ static int32_t msm_flash_low(
 	int32_t i = 0;
 
 	CDBG("Enter\n");
+	if (flash_ctrl->num_leds)
+		return msm_flash_led_set(flash_ctrl, MSM_FLASH_LED_TORCH,
+					 flash_data->flash_current);
+
 	/* Turn off flash triggers */
 	for (i = 0; i < flash_ctrl->flash_num_sources; i++)
 		if (flash_ctrl->flash_trigger[i])
@@ -732,6 +811,10 @@ static int32_t msm_flash_high(
 	int32_t curr = 0;
 	int32_t max_current = 0;
 	int32_t i = 0;
+
+	if (flash_ctrl->num_leds)
+		return msm_flash_led_set(flash_ctrl, MSM_FLASH_LED_FLASH,
+					 flash_data->flash_current);
 
 	/* Turn off torch triggers */
 	for (i = 0; i < flash_ctrl->torch_num_sources; i++)
@@ -1095,6 +1178,58 @@ static int32_t msm_flash_get_pmic_source_info(
 	return 0;
 }
 
+/*
+ * Flash LEDs of the mainline LED class, named by "leds", with their torch
+ * and flash currents in microamps, one value for each LED.
+ */
+static int32_t msm_flash_get_led_info(struct device_node *of_node,
+	struct msm_flash_ctrl_t *fctrl)
+{
+	struct led_classdev *cdev;
+	int count;
+	u32 ua;
+	int i;
+
+	if (!of_property_present(of_node, "leds"))
+		return 0;
+
+	count = of_count_phandle_with_args(of_node, "leds", NULL);
+	if (count <= 0 || count > MAX_LED_TRIGGERS)
+		return -EINVAL;
+
+	for (i = 0; i < count; i++) {
+		cdev = devm_of_led_get(&fctrl->pdev->dev, i);
+		if (IS_ERR(cdev))
+			return dev_err_probe(&fctrl->pdev->dev, PTR_ERR(cdev),
+					     "no flash LED %d\n", i);
+		fctrl->led[i] = cdev;
+
+		ua = 200000;
+		of_property_read_u32_index(of_node, "torch-max-microamp", i,
+					   &ua);
+		fctrl->torch_max_current[i] = ua / 1000;
+		ua = fctrl->torch_max_current[i] * 1000 / 2;
+		of_property_read_u32_index(of_node, "torch-microamp", i, &ua);
+		fctrl->torch_op_current[i] = ua / 1000;
+
+		ua = 1000000;
+		of_property_read_u32_index(of_node, "flash-max-microamp", i,
+					   &ua);
+		fctrl->flash_max_current[i] = ua / 1000;
+		ua = fctrl->flash_max_current[i] * 1000;
+		of_property_read_u32_index(of_node, "flash-microamp", i, &ua);
+		fctrl->flash_op_current[i] = ua / 1000;
+		fctrl->flash_max_duration[i] = 1280;
+	}
+
+	fctrl->num_leds = count;
+	fctrl->flash_driver_type = FLASH_DRIVER_PMIC;
+	fctrl->flash_num_sources = count;
+	fctrl->torch_num_sources = count;
+
+	return 0;
+}
+
 static int32_t msm_flash_get_dt_data(struct device_node *of_node,
 	struct msm_flash_ctrl_t *fctrl)
 {
@@ -1138,6 +1273,10 @@ static int32_t msm_flash_get_dt_data(struct device_node *of_node,
 			__func__, __LINE__, rc);
 		return rc;
 	}
+
+	rc = msm_flash_get_led_info(of_node, fctrl);
+	if (rc < 0)
+		return rc;
 
 	/* Read the gpio information from device tree */
 	rc = legacy_msm_sensor_driver_get_gpio_data(
@@ -1337,7 +1476,8 @@ static int32_t msm_flash_platform_probe(struct platform_device *pdev)
 		pr_err("%s:%d msm_flash_get_dt_data failed\n",
 			__func__, __LINE__);
 		kfree(flash_ctrl);
-		return -EINVAL;
+		/* Wait for the flash LED module rather than give up */
+		return rc == -EPROBE_DEFER ? rc : -EINVAL;
 	}
 
 	flash_ctrl->flash_state = MSM_CAMERA_FLASH_RELEASE;
@@ -1380,7 +1520,9 @@ static int32_t msm_flash_platform_probe(struct platform_device *pdev)
 #endif
 	flash_ctrl->msm_sd.sd.devnode->fops = &msm_flash_v4l2_subdev_fops;
 
-	if (flash_ctrl->flash_driver_type == FLASH_DRIVER_PMIC)
+	/* Mainline flash LEDs are LED class devices of their own already */
+	if (flash_ctrl->flash_driver_type == FLASH_DRIVER_PMIC &&
+	    !flash_ctrl->num_leds)
 		rc = msm_torch_create_classdev(pdev, flash_ctrl);
 #if IS_ENABLED(CONFIG_MACH_XIAOMI_VINCE)
 	if (xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_VINCE) {

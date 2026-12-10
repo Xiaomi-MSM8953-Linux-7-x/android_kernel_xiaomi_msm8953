@@ -98,6 +98,10 @@ struct msm_flash_ctrl_t {
 
 	/* flash state */
 	enum msm_camera_flash_state_t flash_state;
+
+	/* Mainline flash LEDs, in place of the LED triggers */
+	struct led_classdev *led[MAX_LED_TRIGGERS];
+	uint32_t num_leds;
 };
 
 int legacy_msm_flash_i2c_probe(struct i2c_client *client,
