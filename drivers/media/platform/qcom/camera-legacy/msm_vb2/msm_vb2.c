@@ -22,7 +22,11 @@ static int msm_vb2_queue_setup(struct vb2_queue *q,
 	struct msm_v4l2_format_data *data = NULL;
 	int rc = -EINVAL;
 
-	mutex_lock(q->lock);
+	/*
+	 * The lock of the queue is the lock of the stream, which the caller
+	 * of vb2 holds and S_FMT takes to write the format read here.
+	 */
+	lockdep_assert_held(q->lock);
 	data = q->drv_priv;
 
 	if (!data) {
@@ -45,7 +49,6 @@ static int msm_vb2_queue_setup(struct vb2_queue *q,
 	rc = 0;
 
 done:
-	mutex_unlock(q->lock);
 	return rc;
 }
 
