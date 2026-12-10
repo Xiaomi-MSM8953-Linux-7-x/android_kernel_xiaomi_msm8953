@@ -606,12 +606,6 @@ static int camera_v4l2_vb2_q_init(struct file *filep)
 		pr_err("%s : memory not available\n", __func__);
 		return -ENOMEM;
 	}
-	q->lock = kzalloc(sizeof(struct mutex), GFP_KERNEL);
-	if (!q->lock) {
-		kzfree(q->drv_priv);
-		return -ENOMEM;
-	}
-	mutex_init(q->lock);
 
 	q->mem_ops = legacy_msm_vb2_get_q_mem_ops();
 	q->ops = legacy_msm_vb2_get_q_ops();
@@ -634,8 +628,6 @@ static void camera_v4l2_vb2_q_release(struct file *filep)
 	kzfree(sp->vb2_q.drv_priv);
 	mutex_lock(&sp->lock);
 	vb2_queue_release(&sp->vb2_q);
-	mutex_destroy(sp->vb2_q.lock);
-	kzfree(sp->vb2_q.lock);
 	mutex_unlock(&sp->lock);
 }
 
