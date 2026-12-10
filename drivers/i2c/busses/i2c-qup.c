@@ -372,6 +372,16 @@ static irqreturn_t qup_i2c_interrupt(int irq, void *dev)
 		 */
 		if (blk->is_tx_blk_mode && !(opflags & QUP_MX_OUTPUT_DONE))
 			return IRQ_HANDLED;
+
+		/*
+		 * An interrupt without QUP_OUTPUT_SERVICE_FLAG does not
+		 * signal the end of a FIFO mode write. Completing the
+		 * transfer on it makes the next sub transfer reconfigure
+		 * the controller while the write is still on the bus, after
+		 * which it holds SCL low until the transfer times out.
+		 */
+		if (!blk->is_tx_blk_mode && !(opflags & QUP_OUT_SVC_FLAG))
+			return IRQ_HANDLED;
 	}
 
 done:
