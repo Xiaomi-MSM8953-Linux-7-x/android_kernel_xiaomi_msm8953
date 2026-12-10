@@ -1734,7 +1734,12 @@ static int venc_probe(struct platform_device *pdev)
 	vdev->v4l2_dev = &core->v4l2_dev;
 	vdev->device_caps = V4L2_CAP_VIDEO_M2M_MPLANE | V4L2_CAP_STREAMING;
 
-	ret = video_register_device(vdev, VFL_TYPE_VIDEO, -1);
+	/*
+	 * Ask for the node number of the msm-4.19 encoder: the camera stack hands
+	 * out the low ones to its sensors, and its userspace knows them by
+	 * number.
+	 */
+	ret = video_register_device(vdev, VFL_TYPE_VIDEO, 33);
 	if (ret)
 		goto err_vdev_release;
 
