@@ -775,6 +775,7 @@ static int vdec_output_conf(struct venus_inst *inst)
 	u32 width = inst->width;
 	u32 height = inst->height;
 	u32 out_fmt, out2_fmt;
+	bool was_split = inst->dpb_fmt;
 	bool ubwc = false;
 	u32 ptype;
 	int ret;
@@ -833,6 +834,18 @@ static int vdec_output_conf(struct venus_inst *inst)
 	ret = venus_helper_set_format_constraints(inst);
 	if (ret)
 		return ret;
+
+	/*
+	 * The session was set up with a second output, for a size that asked
+	 * for UBWC reference frames, and the stream turned out not to need
+	 * one. The firmware keeps the second output, of the old size, until
+	 * it is told otherwise.
+	 */
+	if (!inst->dpb_fmt && was_split) {
+		ret = venus_helper_set_multistream(inst, true, false);
+		if (ret)
+			return ret;
+	}
 
 	if (inst->dpb_fmt) {
 		ret = venus_helper_set_multistream(inst, false, true);
