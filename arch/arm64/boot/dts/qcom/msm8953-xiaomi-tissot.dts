@@ -347,6 +347,10 @@
 	firmware-name = "image/mba.mbn", "image/modem.mdt";
 };
 
+&venus {
+	firmware-name = "image/venus.mdt";
+};
+
 &wcnss {
 	firmware-name = "image/wcnss.mdt";
 };
