@@ -54,6 +54,15 @@ struct qcom_iommu_dev {
 	struct qcom_iommu_ctx	*ctxs[];   /* indexed by asid */
 };
 
+/*
+ * A master that keeps faulting, such as a display controller scanning out of
+ * an address that is not mapped, raises a context fault for every access it
+ * makes: more than this many of them in a second and the context stops
+ * stalling and reporting faults for a while, see qcom_iommu_fault().
+ */
+#define QCOM_IOMMU_FAULT_LIMIT		100
+#define QCOM_IOMMU_FAULT_MUTE_MS	1000
+
 struct qcom_iommu_ctx {
 	struct device		*dev;
 	void __iomem		*base;
@@ -61,6 +70,9 @@ struct qcom_iommu_ctx {
 	bool			 secured_ctx;
 	u8			 asid;      /* asid and ctx bank # are 1:1 */
 	struct iommu_domain	*domain;
+	unsigned long		 fault_window;	/* in jiffies, 0 if none yet */
+	unsigned int		 fault_count;
+	struct delayed_work	 fault_unmute;
 };
 
 struct qcom_iommu_domain {
@@ -207,10 +219,67 @@ static irqreturn_t qcom_iommu_fault(int irq, void *dev)
 				    fsr, iova, fsynr, ctx->asid);
 	}
 
+	/*
+	 * Nothing here slows a master down that faults on every access, and
+	 * the interrupt then takes all of the CPU it is routed to. Past the
+	 * limit, let the hardware terminate the faulting transactions by
+	 * itself for a while, neither stalled nor reported, and let those that
+	 * translate through (HUPCF) while a fault is on record.
+	 */
+	if (!ctx->fault_window ||
+	    time_after(jiffies, ctx->fault_window + HZ)) {
+		ctx->fault_window = jiffies ?: 1;
+		ctx->fault_count = 0;
+	}
+
+	if (++ctx->fault_count > QCOM_IOMMU_FAULT_LIMIT && !ctx->secured_ctx) {
+		u32 sctlr = iommu_readl(ctx, ARM_SMMU_CB_SCTLR);
+
+		sctlr &= ~(ARM_SMMU_SCTLR_CFIE | ARM_SMMU_SCTLR_CFCFG);
+		sctlr |= ARM_SMMU_SCTLR_HUPCF;
+		iommu_writel(ctx, ARM_SMMU_CB_SCTLR, sctlr);
+
+		dev_err(ctx->dev,
+			"more than %u context faults in a second, last iova=0x%016llx: not reporting them for %u ms\n",
+			QCOM_IOMMU_FAULT_LIMIT, iova, QCOM_IOMMU_FAULT_MUTE_MS);
+
+		queue_delayed_work(system_freezable_wq, &ctx->fault_unmute,
+				   msecs_to_jiffies(QCOM_IOMMU_FAULT_MUTE_MS));
+	}
+
 	iommu_writel(ctx, ARM_SMMU_CB_FSR, fsr);
 	iommu_writel(ctx, ARM_SMMU_CB_RESUME, ARM_SMMU_RESUME_TERMINATE);
 
 	return IRQ_HANDLED;
+}
+
+/* Stall on and report the context faults again, see qcom_iommu_fault() */
+static void qcom_iommu_fault_unmute(struct work_struct *work)
+{
+	struct qcom_iommu_ctx *ctx = container_of(to_delayed_work(work),
+						  struct qcom_iommu_ctx,
+						  fault_unmute);
+	struct device *iommu_dev = ctx->dev->parent;
+	u32 sctlr;
+
+	if (pm_runtime_resume_and_get(iommu_dev) < 0) {
+		/* in system sleep: the context keeps its registers, try later */
+		queue_delayed_work(system_freezable_wq, &ctx->fault_unmute,
+				   msecs_to_jiffies(QCOM_IOMMU_FAULT_MUTE_MS));
+		return;
+	}
+
+	/* the context does not interrupt while it is muted */
+	sctlr = iommu_readl(ctx, ARM_SMMU_CB_SCTLR);
+	if (ctx->domain && (sctlr & ARM_SMMU_SCTLR_M)) {
+		ctx->fault_window = 0;
+		iommu_writel(ctx, ARM_SMMU_CB_FSR, ARM_SMMU_CB_FSR_FAULT);
+		sctlr &= ~ARM_SMMU_SCTLR_HUPCF;
+		sctlr |= ARM_SMMU_SCTLR_CFIE | ARM_SMMU_SCTLR_CFCFG;
+		iommu_writel(ctx, ARM_SMMU_CB_SCTLR, sctlr);
+	}
+
+	pm_runtime_put_autosuspend(iommu_dev);
 }
 
 static int qcom_iommu_init_domain(struct iommu_domain *domain,
@@ -712,6 +781,8 @@ static int qcom_iommu_ctx_probe(struct platform_device *pdev)
 		pm_runtime_put_sync(dev->parent);
 	}
 
+	INIT_DELAYED_WORK(&ctx->fault_unmute, qcom_iommu_fault_unmute);
+
 	ret = devm_request_irq(dev, irq,
 			       qcom_iommu_fault,
 			       IRQF_SHARED,
@@ -739,6 +810,8 @@ static void qcom_iommu_ctx_remove(struct platform_device *pdev)
 {
 	struct qcom_iommu_dev *qcom_iommu = dev_get_drvdata(pdev->dev.parent);
 	struct qcom_iommu_ctx *ctx = platform_get_drvdata(pdev);
+
+	disable_delayed_work_sync(&ctx->fault_unmute);
 
 	platform_set_drvdata(pdev, NULL);
 
