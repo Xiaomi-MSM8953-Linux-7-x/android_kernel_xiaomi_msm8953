@@ -7,6 +7,7 @@
 #include <linux/netlink.h>
 #include <linux/pm_wakeup.h>
 #include <linux/qrtr.h>
+#include <linux/suspend.h>
 #include <linux/termios.h>	/* For TIOCINQ/OUTQ */
 #include <linux/spinlock.h>
 #include <linux/wait.h>
@@ -575,6 +576,12 @@ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
 		goto err;
 
 	pm_wakeup_ws_event(READ_ONCE(node->ws), qrtr_wakeup_ms, true);
+
+	if (pm_suspend_target_state != PM_SUSPEND_ON)
+		pm_pr_dbg("qrtr: type %u packet of %zu bytes from %u:%u to port %u while suspended: %*ph\n",
+			  cb->type, size, cb->src_node, cb->src_port,
+			  cb->dst_port, (int)min_t(size_t, size, 7),
+			  data + hdrlen);
 
 	skb_put_data(skb, data + hdrlen, size);
 
