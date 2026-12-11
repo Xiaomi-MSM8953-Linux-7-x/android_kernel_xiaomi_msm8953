@@ -268,12 +268,47 @@ static int q6voice_dai_put_rx_volume(struct snd_kcontrol *kcontrol,
 	return ret < 0 ? ret : 1;
 }
 
+static const char * const q6voice_tx_topology_text[] = {
+	[Q6VOICE_TX_TOPOLOGY_SM_ECNS]	= "ECNS",
+	[Q6VOICE_TX_TOPOLOGY_NONE]	= "None",
+};
+
+static SOC_ENUM_SINGLE_EXT_DECL(q6voice_tx_topology_enum,
+				q6voice_tx_topology_text);
+
+static int q6voice_dai_get_tx_topology(struct snd_kcontrol *kcontrol,
+				       struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
+	struct q6voice *v = snd_soc_component_get_drvdata(c);
+
+	ucontrol->value.enumerated.item[0] = q6voice_get_tx_topology(v);
+	return 0;
+}
+
+static int q6voice_dai_put_tx_topology(struct snd_kcontrol *kcontrol,
+				       struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
+	struct q6voice *v = snd_soc_component_get_drvdata(c);
+	unsigned int topology = ucontrol->value.enumerated.item[0];
+	int ret;
+
+	if (topology == q6voice_get_tx_topology(v))
+		return 0;
+
+	ret = q6voice_set_tx_topology(v, topology);
+	return ret < 0 ? ret : 1;
+}
+
 static const struct snd_kcontrol_new q6voice_controls[] = {
 	SOC_SINGLE_BOOL_EXT("Voice Tx Mute", 0,
 			    q6voice_dai_get_tx_mute, q6voice_dai_put_tx_mute),
 	SOC_SINGLE_EXT("Voice Rx Volume", SND_SOC_NOPM, 0,
 		       Q6VOICE_RX_VOLUME_STEP_MAX, 0,
 		       q6voice_dai_get_rx_volume, q6voice_dai_put_rx_volume),
+	SOC_ENUM_EXT("Voice Tx Topology", q6voice_tx_topology_enum,
+		     q6voice_dai_get_tx_topology, q6voice_dai_put_tx_topology),
 };
 
 static const struct snd_kcontrol_new cs_voice_tx_mixer_controls[] = {

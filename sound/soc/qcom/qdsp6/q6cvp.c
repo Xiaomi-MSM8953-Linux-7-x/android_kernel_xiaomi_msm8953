@@ -14,10 +14,6 @@
 
 #define VSS_IVOCPROC_PORT_ID_NONE	0xFFFF
 
-#define VSS_IVOCPROC_TOPOLOGY_ID_NONE			0x00010F70
-#define VSS_IVOCPROC_TOPOLOGY_ID_TX_SM_ECNS		0x00010F71
-#define VSS_IVOCPROC_TOPOLOGY_ID_TX_DM_FLUENCE		0x00010F72
-
 #define VSS_IVOCPROC_TOPOLOGY_ID_RX_DEFAULT		0x00010F77
 
 #define VSS_IVOCPROC_VOCPROC_MODE_EC_INT_MIXING		0x00010F7C
@@ -220,7 +216,8 @@ static void q6cvp_configure(struct q6voice_session *cvp, u16 tx_port,
 }
 
 struct q6voice_session *q6cvp_session_create(enum q6voice_path_type path,
-					     u16 tx_port, u16 rx_port)
+					     u16 tx_port, u16 rx_port,
+					     u32 tx_topology)
 {
 	/* Zeroed: the optional session name stays empty */
 	struct vss_ivocproc_cmd_create_full_control_session_v2_cmd cmd = { };
@@ -230,7 +227,7 @@ struct q6voice_session *q6cvp_session_create(enum q6voice_path_type path,
 	cmd.hdr.opcode = VSS_IVOCPROC_CMD_CREATE_FULL_CONTROL_SESSION_V3;
 
 	/* TODO: Implement calibration */
-	cmd.tx_topology_id = VSS_IVOCPROC_TOPOLOGY_ID_TX_SM_ECNS;
+	cmd.tx_topology_id = tx_topology;
 	cmd.rx_topology_id = VSS_IVOCPROC_TOPOLOGY_ID_RX_DEFAULT;
 
 	cmd.direction = VSS_IVOCPROC_DIRECTION_RX_TX;

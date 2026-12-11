@@ -40,6 +40,13 @@ struct q6voice {
 	 * next ones. Negative until it is set: the DSP keeps its default.
 	 */
 	int rx_volume_step;
+	/* Topology of the transmit path of the vocprocs created from now on */
+	enum q6voice_tx_topology tx_topology;
+};
+
+static const u32 q6voice_tx_topology_ids[Q6VOICE_TX_TOPOLOGY_COUNT] = {
+	[Q6VOICE_TX_TOPOLOGY_SM_ECNS]	= VSS_IVOCPROC_TOPOLOGY_ID_TX_SM_ECNS,
+	[Q6VOICE_TX_TOPOLOGY_NONE]	= VSS_IVOCPROC_TOPOLOGY_ID_NONE,
 };
 
 static bool q6voice_path_routed(struct q6voice_path *p)
@@ -67,7 +74,8 @@ static int q6voice_path_start(struct q6voice_path *p)
 	if (!cvp) {
 		cvp = q6cvp_session_create(p->type,
 					   q6afe_get_port_id(p->tx_port),
-					   q6afe_get_port_id(p->rx_port));
+					   q6afe_get_port_id(p->rx_port),
+					   q6voice_tx_topology_ids[READ_ONCE(p->v->tx_topology)]);
 		if (IS_ERR(cvp))
 			return PTR_ERR(cvp);
 		p->runtime->sessions[Q6VOICE_SERVICE_CVP] = cvp;
@@ -352,6 +360,22 @@ int q6voice_set_tx_mute(struct q6voice *v, bool mute)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(q6voice_set_tx_mute);
+
+unsigned int q6voice_get_tx_topology(struct q6voice *v)
+{
+	return READ_ONCE(v->tx_topology);
+}
+EXPORT_SYMBOL_GPL(q6voice_get_tx_topology);
+
+int q6voice_set_tx_topology(struct q6voice *v, unsigned int topology)
+{
+	if (topology >= Q6VOICE_TX_TOPOLOGY_COUNT)
+		return -EINVAL;
+
+	WRITE_ONCE(v->tx_topology, topology);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(q6voice_set_tx_topology);
 
 int q6voice_get_rx_volume_step(struct q6voice *v)
 {
