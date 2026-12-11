@@ -148,6 +148,7 @@
 #define CDC_A_MICB_2_PULL_DOWN_EN_MASK	BIT(5)
 #define CDC_A_MICB_2_PULL_DOWN_EN	BIT(5)
 #define CDC_A_TX_1_2_ATEST_CTL_2	(0xf145)
+#define TX_1_2_ATEST_CTL_2_MICB1	BIT(1)
 #define CDC_A_MASTER_BIAS_CTL		(0xf146)
 #define CDC_A_MBHC_DET_CTL_1		(0xf147)
 #define CDC_A_MBHC_DET_CTL_L_DET_EN			BIT(7)
@@ -298,6 +299,8 @@ static const char * const supply_names[] = {
 struct wcd_reg_seq {
 	const struct reg_default *seq;
 	int seq_size;
+	/* Set TX_1_2_ATEST_CTL_2_MICB1 with the first microphone bias */
+	bool micb1_atest;
 };
 
 struct pm8916_wcd_analog_priv {
@@ -321,6 +324,7 @@ struct pm8916_wcd_analog_priv {
 	unsigned int micbias1_cap_mode;
 	unsigned int micbias2_cap_mode;
 	unsigned int micbias_mv;
+	bool micb1_atest;
 };
 
 static const char *const adc2_mux_text[] = { "ZERO", "INP2", "INP3" };
@@ -421,6 +425,46 @@ static int pm8916_wcd_analog_enable_micbias_int(struct snd_soc_dapm_widget *w,
 	}
 
 	return 0;
+}
+
+/*
+ * From the "Cajon" codecs on (PM8950, PM8953), the vendor driver sets a bit
+ * of a test register before the first microphone bias comes up for a
+ * microphone on TX1, with the internal bias resistor as well as with an
+ * external one, and leaves it set. The older codecs do without.
+ */
+static void pm8916_wcd_analog_micb1_atest(struct snd_soc_component *component)
+{
+	struct pm8916_wcd_analog_priv *wcd = snd_soc_component_get_drvdata(component);
+
+	if (wcd->micb1_atest)
+		snd_soc_component_update_bits(component, CDC_A_TX_1_2_ATEST_CTL_2,
+					      TX_1_2_ATEST_CTL_2_MICB1,
+					      TX_1_2_ATEST_CTL_2_MICB1);
+}
+
+static int pm8916_wcd_analog_enable_micbias_ext1(struct snd_soc_dapm_widget *w,
+						 struct snd_kcontrol *kcontrol,
+						 int event)
+{
+	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+
+	if (event == SND_SOC_DAPM_PRE_PMU)
+		pm8916_wcd_analog_micb1_atest(component);
+
+	return 0;
+}
+
+static int pm8916_wcd_analog_enable_micbias_int1(struct snd_soc_dapm_widget *w,
+						 struct snd_kcontrol *kcontrol,
+						 int event)
+{
+	struct snd_soc_component *component = snd_soc_dapm_to_component(w->dapm);
+
+	if (event == SND_SOC_DAPM_PRE_PMU)
+		pm8916_wcd_analog_micb1_atest(component);
+
+	return pm8916_wcd_analog_enable_micbias_int(w, kcontrol, event);
 }
 
 static int pm8916_wcd_analog_enable_micbias1(struct snd_soc_dapm_widget *w,
@@ -858,6 +902,7 @@ static const struct reg_default wcd_reg_defaults_pm8950[] = {
 static const struct wcd_reg_seq pm8950_data = {
 	.seq = wcd_reg_defaults_pm8950,
 	.seq_size = ARRAY_SIZE(wcd_reg_defaults_pm8950),
+	.micb1_atest = true,
 };
 
 static const struct reg_default wcd_reg_defaults_pm8953[] = {
@@ -886,6 +931,7 @@ static const struct reg_default wcd_reg_defaults_pm8953[] = {
 static const struct wcd_reg_seq pm8953_data = {
 	.seq = wcd_reg_defaults_pm8953,
 	.seq_size = ARRAY_SIZE(wcd_reg_defaults_pm8953),
+	.micb1_atest = true,
 };
 
 static int pm8916_wcd_analog_probe(struct snd_soc_component *component)
@@ -913,6 +959,7 @@ static int pm8916_wcd_analog_probe(struct snd_soc_component *component)
 	snd_soc_component_write(component, CDC_A_PERPH_RESET_CTL4, 0x01);
 
 	wcd_reg_init_data = of_device_get_match_data(component->dev);
+	priv->micb1_atest = wcd_reg_init_data->micb1_atest;
 
 	for (reg = 0; reg < wcd_reg_init_data->seq_size; reg++)
 		snd_soc_component_write(component, wcd_reg_init_data->seq[reg].reg,
@@ -1119,11 +1166,13 @@ static const struct snd_soc_dapm_widget pm8916_wcd_analog_dapm_widgets[] = {
 			    pm8916_wcd_analog_enable_micbias2,
 			    SND_SOC_DAPM_POST_PMU),
 
-	SND_SOC_DAPM_SUPPLY("MIC BIAS External1", SND_SOC_NOPM, 0, 0, NULL, 0),
+	SND_SOC_DAPM_SUPPLY("MIC BIAS External1", SND_SOC_NOPM, 0, 0,
+			    pm8916_wcd_analog_enable_micbias_ext1,
+			    SND_SOC_DAPM_PRE_PMU),
 	SND_SOC_DAPM_SUPPLY("MIC BIAS External2", SND_SOC_NOPM, 0, 0, NULL, 0),
 
 	SND_SOC_DAPM_SUPPLY("MIC BIAS Internal1", CDC_A_MICB_1_INT_RBIAS, 7, 0,
-			    pm8916_wcd_analog_enable_micbias_int,
+			    pm8916_wcd_analog_enable_micbias_int1,
 			    SND_SOC_DAPM_PRE_PMU),
 	SND_SOC_DAPM_SUPPLY("MIC BIAS Internal2", CDC_A_MICB_1_INT_RBIAS, 4, 0,
 			    pm8916_wcd_analog_enable_micbias_int2,
