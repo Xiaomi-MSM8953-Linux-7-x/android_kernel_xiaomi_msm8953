@@ -1237,6 +1237,7 @@ static const struct qcom_icc_desc msm8953_pcnoc = {
 	.nodes = msm8953_pcnoc_nodes,
 	.num_nodes = ARRAY_SIZE(msm8953_pcnoc_nodes),
 	.qos_offset = 0x7000,
+	.keep_alive = true,
 	.regmap_cfg = &msm8953_pcnoc_regmap_config,
 };
 
