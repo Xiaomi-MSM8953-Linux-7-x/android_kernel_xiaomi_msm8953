@@ -426,7 +426,16 @@ static int pmi8994_fg_get_capacity(struct pmi8994_fg_chip *chip, int *val)
 	if (cap[0] != cap[1])
 		cap[0] = cap[0] < cap[1] ? cap[0] : cap[1];
 
-	*val = DIV_ROUND_CLOSEST((cap[0] - 1) * 98, 0xff - 2) + 1;
+	/*
+	 * The ends of the scale are empty and full, and what is between them
+	 * is 1 to 99 %: 0xfe is not full yet, and 0xff is not 99 %.
+	 */
+	if (cap[0] == 0)
+		*val = 0;
+	else if (cap[0] == 0xff)
+		*val = 100;
+	else
+		*val = DIV_ROUND_CLOSEST((cap[0] - 1) * 98, 0xff - 2) + 1;
 
 	return 0;
 }
