@@ -1020,12 +1020,21 @@ static int rpmpd_aggregate_corner(struct rpmpd *pd)
 				&peer_sleep_corner);
 
 	active_corner = max(this_active_corner, peer_active_corner);
+	sleep_corner = max(this_sleep_corner, peer_sleep_corner);
+
+	/*
+	 * A level is not to be left without a vote while the APSS sleeps, see
+	 * rpmpd_level_retention(), and a domain that is on with nothing asked
+	 * of it is no different from one that is off: the domain of a device
+	 * that may wake the system up stays on through system sleep.
+	 */
+	if (pd->key == KEY_LEVEL && pd->state_synced)
+		sleep_corner = max_t(unsigned int, sleep_corner,
+				     RPM_SMD_LEVEL_RETENTION);
 
 	ret = rpmpd_send_corner(pd, QCOM_SMD_RPM_ACTIVE_STATE, active_corner);
 	if (ret)
 		return ret;
-
-	sleep_corner = max(this_sleep_corner, peer_sleep_corner);
 
 	return rpmpd_send_corner(pd, QCOM_SMD_RPM_SLEEP_STATE, sleep_corner);
 }
