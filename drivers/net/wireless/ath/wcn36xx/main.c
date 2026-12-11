@@ -1104,6 +1104,15 @@ static struct ieee80211_vif *wcn36xx_get_first_assoc_vif(struct wcn36xx *wcn)
 	return vif;
 }
 
+static int wcn36xx_ns_offload_slots(struct wcn36xx_vif *vif_priv)
+{
+#if IS_ENABLED(CONFIG_IPV6)
+	return vif_priv->num_ns_offload_slots;
+#else
+	return 0;
+#endif
+}
+
 static int wcn36xx_suspend(struct ieee80211_hw *hw, struct cfg80211_wowlan *wow)
 {
 	struct wcn36xx *wcn = hw->priv;
@@ -1146,6 +1155,14 @@ static int wcn36xx_suspend(struct ieee80211_hw *hw, struct cfg80211_wowlan *wow)
 		 */
 		enable_irq_wake(wcn->rx_irq);
 		wcn->rx_wake_armed = true;
+
+		pm_pr_dbg("wcn36xx: %pM asleep %s, ARP offload %pI4, NS offload %d, GTK offload %d\n",
+			  vif->bss_conf.bssid,
+			  vif_priv->pw_state == WCN36XX_BMPS ?
+			  "in BMPS" : "at full power",
+			  &vif->cfg.arp_addr_list[0],
+			  wcn36xx_ns_offload_slots(vif_priv),
+			  vif_priv->rekey_data.valid);
 	}
 
 	/* Disable IRQ, we don't want to handle any packet before mac80211 is
@@ -1170,8 +1187,19 @@ static int wcn36xx_resume(struct ieee80211_hw *hw)
 	mutex_lock(&wcn->conf_mutex);
 
 	if (wcn->rx_wake_armed) {
+		bool pending = false;
+
 		disable_irq_wake(wcn->rx_irq);
 		wcn->rx_wake_armed = false;
+
+		/*
+		 * The interrupt was not served since wcn36xx_suspend(): if it
+		 * is raised, the first frame is the one the firmware woke the
+		 * host up for, or was about to.
+		 */
+		if (!irq_get_irqchip_state(wcn->rx_irq, IRQCHIP_STATE_PENDING,
+					   &pending))
+			wcn->rx_wake_report = pending;
 	}
 
 	vif = wcn36xx_get_first_assoc_vif(wcn);

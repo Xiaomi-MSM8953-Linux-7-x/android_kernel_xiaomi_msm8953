@@ -16,7 +16,11 @@
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
+#include <linux/ip.h>
+#include <linux/ipv6.h>
 #include <linux/random.h>
+#include <linux/suspend.h>
+#include <linux/unaligned.h>
 #include "txrx.h"
 
 static inline int get_rssi0(struct wcn36xx_rx_bd *bd)
@@ -303,6 +307,39 @@ static void wcn36xx_update_survey(struct wcn36xx *wcn, int rssi, int snr,
 	add_device_randomness(&snr_sample, sizeof(snr_sample));
 }
 
+/* With /sys/power/pm_debug_messages: the frame the host was woken up for */
+static void wcn36xx_rx_wake_report(struct sk_buff *skb)
+{
+	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)skb->data;
+	unsigned int hdrlen = ieee80211_hdrlen(hdr->frame_control);
+	const u8 *llc = skb->data + hdrlen;
+	unsigned int len = skb->len;
+	u16 ethertype = 0;
+	u8 proto = 0;
+
+	if (!pm_debug_messages_should_print())
+		return;
+
+	/* The firmware has decrypted the frame and taken the IV out */
+	if (ieee80211_is_data_present(hdr->frame_control) &&
+	    len >= hdrlen + 8 && ether_addr_equal(llc, rfc1042_header)) {
+		ethertype = get_unaligned_be16(llc + 6);
+		llc += 8;
+		len -= hdrlen + 8;
+
+		if (ethertype == ETH_P_IP && len >= sizeof(struct iphdr))
+			proto = ((const struct iphdr *)llc)->protocol;
+		else if (ethertype == ETH_P_IPV6 &&
+			 len >= sizeof(struct ipv6hdr))
+			proto = ((const struct ipv6hdr *)llc)->nexthdr;
+	}
+
+	pm_pr_dbg("wcn36xx: woken by a frame of %u bytes, fc %04x, to %pM from %pM, ethertype %04x, protocol %u\n",
+		  skb->len, le16_to_cpu(hdr->frame_control),
+		  ieee80211_get_DA(hdr), ieee80211_get_SA(hdr),
+		  ethertype, proto);
+}
+
 int wcn36xx_rx_skb(struct wcn36xx *wcn, struct sk_buff *skb)
 {
 	struct ieee80211_rx_status status;
@@ -349,6 +386,11 @@ int wcn36xx_rx_skb(struct wcn36xx *wcn, struct sk_buff *skb)
 	hdr = (struct ieee80211_hdr *) skb->data;
 	fc = __le16_to_cpu(hdr->frame_control);
 	sn = IEEE80211_SEQ_TO_SN(__le16_to_cpu(hdr->seq_ctrl));
+
+	if (unlikely(wcn->rx_wake_report)) {
+		wcn->rx_wake_report = false;
+		wcn36xx_rx_wake_report(skb);
+	}
 
 	status.mactime = 10;
 	status.signal = -get_rssi0(bd);

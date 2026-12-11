@@ -233,6 +233,7 @@ struct wcn36xx {
 	int			tx_irq;
 	int			rx_irq;
 	bool			rx_wake_armed;
+	bool			rx_wake_report;
 	void __iomem		*ccu_base;
 	void __iomem		*dxe_base;
 
