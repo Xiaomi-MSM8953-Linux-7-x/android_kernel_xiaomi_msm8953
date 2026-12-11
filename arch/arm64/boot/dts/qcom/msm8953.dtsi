@@ -2225,6 +2225,7 @@
 			interrupts = <GIC_SPI 44 IRQ_TYPE_LEVEL_HIGH>;
 			iommus = <&apps_iommu 0x16>;
 			memory-region = <&venus_mem>;
+			operating-points-v2 = <&venus_opp_table>;
 			power-domains = <&gcc VENUS_GDSC>;
 
 			video-decoder {
