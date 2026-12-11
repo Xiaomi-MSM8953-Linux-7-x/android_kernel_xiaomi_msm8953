@@ -27,6 +27,7 @@ struct qcom_rpm_reg {
 	unsigned int enabled_updated:1;
 	unsigned int uv_updated:1;
 	unsigned int load_updated:1;
+	unsigned int load_set:1;
 };
 
 struct rpm_regulator_req {
@@ -150,11 +151,22 @@ static int rpm_reg_set_load(struct regulator_dev *rdev, int load_uA)
 	u32 old_load = vreg->load;
 	int ret;
 
+	/*
+	 * The core sets the load again whenever a consumer is enabled or
+	 * disabled, mostly to what it was: that one is written already, or
+	 * waits for the regulator to be enabled.
+	 */
+	if (vreg->load_set && vreg->load == load_uA)
+		return 0;
+
 	vreg->load = load_uA;
 	vreg->load_updated = 1;
+	vreg->load_set = 1;
 	ret = rpm_reg_write_active(vreg);
-	if (ret)
+	if (ret) {
 		vreg->load = old_load;
+		vreg->load_set = 0;
+	}
 
 	return ret;
 }
