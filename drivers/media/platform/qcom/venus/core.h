@@ -96,6 +96,16 @@ struct venus_resources {
 	enum vpu_version vpu_version;
 	u8 num_vpp_pipes;
 	u32 max_load;
+	/*
+	 * Clock cycles a macroblock takes, for the 1xx and 3xx cores whose
+	 * clock is the sum of what the sessions need rather than a step of the
+	 * total load: the frequency table then only lists the rates, highest
+	 * first.
+	 */
+	u32 cycles_per_mb_dec;
+	u32 cycles_per_mb_dec_hevc;
+	u32 cycles_per_mb_enc;
+	u32 cycles_per_mb_enc_low_power;
 	unsigned int vmem_id;
 	u32 vmem_size;
 	u32 vmem_addr;

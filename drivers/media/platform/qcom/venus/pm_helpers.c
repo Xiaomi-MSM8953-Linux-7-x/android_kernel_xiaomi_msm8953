@@ -266,6 +266,47 @@ static int load_scale_bw(struct venus_core *core)
 	return icc_set_bw(core->video_path, total_avg, total_peak);
 }
 
+/*
+ * The clock the sessions need together, as the downstream driver works it out
+ * from qcom,clock-freq-tbl: an encoder takes more than twice the cycles of a
+ * decoder for the same load, less in its power save mode.
+ */
+static unsigned long load_to_freq_cycles(struct venus_core *core)
+{
+	const struct venus_resources *res = core->res;
+	const struct freq_tbl *table = res->freq_tbl;
+	unsigned long freq = table[0].freq;
+	struct venus_inst *inst;
+	u64 needed = 0;
+	unsigned int i;
+	u32 cycles;
+
+	list_for_each_entry(inst, &core->instances, list) {
+		if (inst->session_type == VIDC_SESSION_TYPE_ENC) {
+			cycles = res->cycles_per_mb_enc;
+			if (inst->flags & VENUS_LOW_POWER &&
+			    res->cycles_per_mb_enc_low_power)
+				cycles = res->cycles_per_mb_enc_low_power;
+		} else {
+			cycles = res->cycles_per_mb_dec;
+			if (inst->hfi_codec == HFI_VIDEO_CODEC_HEVC &&
+			    res->cycles_per_mb_dec_hevc)
+				cycles = res->cycles_per_mb_dec_hevc;
+		}
+
+		needed += (u64)load_per_instance(inst) * cycles;
+	}
+
+	/* The lowest rate that is enough, or the highest there is */
+	for (i = 0; i < res->freq_tbl_size; i++) {
+		if (table[i].freq < needed)
+			break;
+		freq = table[i].freq;
+	}
+
+	return freq;
+}
+
 static int load_scale_v1(struct venus_inst *inst)
 {
 	struct venus_core *core = inst->core;
@@ -287,6 +328,11 @@ static int load_scale_v1(struct venus_inst *inst)
 
 	if (!mbs_per_sec && num_rows > 1) {
 		freq = table[num_rows - 1].freq;
+		goto set_freq;
+	}
+
+	if (core->res->cycles_per_mb_dec) {
+		freq = load_to_freq_cycles(core);
 		goto set_freq;
 	}
 
@@ -351,6 +397,14 @@ static int core_get_v1(struct venus_core *core)
 	ret = devm_pm_opp_set_clkname(core->dev, "core");
 	if (ret)
 		return ret;
+
+	/*
+	 * The operating points tell the level of the supply each clock rate
+	 * needs. Without them the clock alone is set.
+	 */
+	ret = devm_pm_opp_of_add_table(dev);
+	if (ret && ret != -ENODEV)
+		return dev_err_probe(dev, ret, "invalid OPP table in device tree\n");
 
 	if (!res->vcodec_pmdomains)
 		return 0;

@@ -950,22 +950,60 @@ static const struct reg_val msm8953_reg_preset[] = {
 	{ 0x80124, 0x00000003 },
 };
 
+/*
+ * The rates of the core clock (qcom,allowed-clock-rates), picked by the cycles
+ * the sessions need. 540 MHz is for another speed bin of the core.
+ */
+static const struct freq_tbl msm8953_freq_table[] = {
+	{ 0, 465000000 },
+	{ 0, 400000000 },
+	{ 0, 360000000 },
+	{ 0, 310000000 },
+	{ 0, 228570000 },
+	{ 0, 114290000 },
+};
+
+static const struct bw_tbl msm8953_bw_table_enc[] = {
+	{  979200, 1044000, 0, 0, 0 },	/* 4k UHD @ 30 */
+	{  864000,  887000, 0, 0, 0 },	/* 720p @ 240 */
+	{  489600,  666000, 0, 0, 0 },	/* 1080p @ 60 */
+	{  432000,  578000, 0, 0, 0 },	/* 720p @ 120 */
+	{  244800,  346000, 0, 0, 0 },	/* 1080p @ 30 */
+	{  216000,  293000, 0, 0, 0 },	/* 720p @ 60 */
+	{  108000,  151000, 0, 0, 0 },	/* 720p @ 30 */
+};
+
+/* Not the lower ones of the compressed formats, which are not told apart */
+static const struct bw_tbl msm8953_bw_table_dec[] = {
+	{  979200, 2365000, 0, 0, 0 },	/* 4k UHD @ 30 */
+	{  864000, 1978000, 0, 0, 0 },	/* 720p @ 240 */
+	{  489600, 1133000, 0, 0, 0 },	/* 1080p @ 60 */
+	{  432000,  994000, 0, 0, 0 },	/* 720p @ 120 */
+	{  244800,  580000, 0, 0, 0 },	/* 1080p @ 30 */
+	{  216000,  501000, 0, 0, 0 },	/* 720p @ 60 */
+	{  108000,  255000, 0, 0, 0 },	/* 720p @ 30 */
+};
+
 static const struct venus_resources msm8953_res = {
-	.freq_tbl = sdm660_freq_table, /* FIXME */
-	.freq_tbl_size = ARRAY_SIZE(sdm660_freq_table),
+	.freq_tbl = msm8953_freq_table,
+	.freq_tbl_size = ARRAY_SIZE(msm8953_freq_table),
+	.cycles_per_mb_dec = 355,
+	.cycles_per_mb_dec_hevc = 400,
+	.cycles_per_mb_enc = 863,
+	.cycles_per_mb_enc_low_power = 469,	/* 863 * 35616 / 65536 */
 	.reg_tbl = msm8953_reg_preset,
 	.reg_tbl_size = ARRAY_SIZE(msm8953_reg_preset),
-	.bw_tbl_enc = sdm660_bw_table_enc,
-	.bw_tbl_enc_size = ARRAY_SIZE(sdm660_bw_table_enc),
-	.bw_tbl_dec = sdm660_bw_table_dec,
-	.bw_tbl_dec_size = ARRAY_SIZE(sdm660_bw_table_dec),
+	.bw_tbl_enc = msm8953_bw_table_enc,
+	.bw_tbl_enc_size = ARRAY_SIZE(msm8953_bw_table_enc),
+	.bw_tbl_dec = msm8953_bw_table_dec,
+	.bw_tbl_dec_size = ARRAY_SIZE(msm8953_bw_table_dec),
 	.clks = { "core", "iface", "bus" },
 	.clks_num = 3,
 	.vcodec0_clks = { "vcodec0_core" },
 	.vcodec1_clks = { "vcodec0_core" },
 	.vcodec_clks_num = 1,
 	.vcodec_num = 1,
-	.max_load = 1036800,
+	.max_load = 1044480,	/* 4096x2176@30 */
 	.hfi_version = HFI_VERSION_3XX,
 	.vmem_id = VIDC_RESOURCE_NONE,
 	.vmem_size = 0,
