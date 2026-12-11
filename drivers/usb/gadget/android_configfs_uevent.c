@@ -7,6 +7,7 @@
 #include <linux/device/class.h>
 #include <linux/err.h>
 #include <linux/kdev_t.h>
+#include <linux/pm_wakeup.h>
 #include <linux/spinlock.h>
 
 static struct android_uevent_opts *android_opts;
@@ -27,6 +28,7 @@ static void android_work(struct work_struct *data)
 	bool connected = false;
 	bool configured = false;
 	bool uevent_sent = false;
+	bool awake;
 	struct device *dev;
 
 	/*
@@ -67,7 +69,21 @@ static void android_work(struct work_struct *data)
 	if (opts->configured)
 		configured = true;
 
+	/*
+	 * Stay awake while a host has the gadget configured: a UDC drops off
+	 * the bus in system suspend, and adb, a file transfer or tethering
+	 * would break whenever the screen goes off. A charger never configures
+	 * the gadget. The configuration can outlive the connection for a
+	 * moment, so a disconnected gadget lets go in any case.
+	 */
+	awake = opts->configured && opts->connected;
+
 	spin_unlock_irqrestore(&opts_lock, flags);
+
+	if (awake)
+		pm_stay_awake(dev);
+	else
+		pm_relax(dev);
 
 	/*
 	 * This is an abuse of uevents, however the android userspace parses
@@ -175,6 +191,8 @@ int android_device_create(struct android_uevent_opts *opts)
 
 	dev = device_create(&android_usb_class, NULL, MKDEV(0, 0),
 			       opts, "android%d", opts->device_id);
+	if (!IS_ERR(dev))
+		device_init_wakeup(dev, true);
 
 	spin_lock_irqsave(&opts_lock, flags);
 	if (IS_ERR(dev)) {
@@ -216,6 +234,10 @@ void android_device_destroy(struct android_uevent_opts *opts)
 	spin_unlock_irqrestore(&opts_lock, flags);
 
 	flush_work(&opts->work);
+
+	/* Lets go of the system if the gadget is torn down while configured */
+	if (dev)
+		device_init_wakeup(dev, false);
 
 	spin_lock_irqsave(&opts_lock, flags);
 	if (opts->device_id >= 0)
