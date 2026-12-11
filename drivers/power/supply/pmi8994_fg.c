@@ -68,6 +68,7 @@ struct pmi8994_fg_chip {
 	struct power_supply *batt_psy;
 	struct power_supply *chg_psy;
 	int status;
+	int health;
 	struct mutex lock;
 	struct delayed_work status_changed_work;
 
@@ -699,21 +700,12 @@ static int pmi8994_fg_get_property(struct power_supply *psy,
 	return ret;
 }
 
-static void pmi8994_fg_external_power_changed(struct power_supply *psy)
-{
-	struct pmi8994_fg_chip *chip = power_supply_get_drvdata(psy);
-
-	dev_dbg(chip->dev, "External power changed\n");
-	power_supply_changed(chip->batt_psy);
-}
-
 static const struct power_supply_desc batt_psy_desc = {
 	.name = "qcom-battery",
 	.type = POWER_SUPPLY_TYPE_BATTERY,
 	.properties = pmi8994_fg_props,
 	.num_properties = ARRAY_SIZE(pmi8994_fg_props),
 	.get_property = pmi8994_fg_get_property,
-	.external_power_changed	= pmi8994_fg_external_power_changed,
 };
 
 /********************
@@ -845,30 +837,46 @@ static int pmi8994_fg_notifier_call(struct notifier_block *nb, unsigned long val
 	struct pmi8994_fg_chip *chip = container_of(nb, struct pmi8994_fg_chip, nb);
 	struct power_supply *psy = v;
 	union power_supply_propval propval;
+	int status, health;
 	int ret;
 
-	if (psy == chip->chg_psy) {
-		ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_STATUS, &propval);
-		if (ret)
-			chip->status = POWER_SUPPLY_STATUS_UNKNOWN;
+	if (psy != chip->chg_psy)
+		return NOTIFY_OK;
 
-		chip->status = propval.intval;
+	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_STATUS, &propval);
+	status = ret ? POWER_SUPPLY_STATUS_UNKNOWN : propval.intval;
 
-		power_supply_changed(chip->batt_psy);
+	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_HEALTH, &propval);
+	health = ret ? POWER_SUPPLY_HEALTH_UNKNOWN : propval.intval;
 
-		if (chip->status == POWER_SUPPLY_STATUS_UNKNOWN) {
-			/*
-			 * REVISIT: Find better solution or remove current-based
-			 * status checking once checking is properly implemented
-			 * in charger drivers
+	/*
+	 * The battery has its status and its health from the charger, and
+	 * nothing else: most of what the charger reports (AICL done, its
+	 * input, the taper) changes neither, and user space hears of it from
+	 * the charger itself. A change of the battery on top of each of them
+	 * only wakes it up once more, and holds a wakeup source again.
+	 */
+	if (status == chip->status && health == chip->health &&
+	    status != POWER_SUPPLY_STATUS_UNKNOWN)
+		return NOTIFY_OK;
 
-			 * Sometimes it take a while for current to stabilize,
-			 * so signal property change again later to make sure
-			 * current-based status is properly detected.
-			 */
-			cancel_delayed_work_sync(&chip->status_changed_work);
-			schedule_delayed_work(&chip->status_changed_work, msecs_to_jiffies(1000));
-		}
+	chip->status = status;
+	chip->health = health;
+
+	power_supply_changed(chip->batt_psy);
+
+	if (chip->status == POWER_SUPPLY_STATUS_UNKNOWN) {
+		/*
+		 * REVISIT: Find better solution or remove current-based
+		 * status checking once checking is properly implemented
+		 * in charger drivers
+
+		 * Sometimes it take a while for current to stabilize,
+		 * so signal property change again later to make sure
+		 * current-based status is properly detected.
+		 */
+		cancel_delayed_work_sync(&chip->status_changed_work);
+		schedule_delayed_work(&chip->status_changed_work, msecs_to_jiffies(1000));
 	}
 
 	return NOTIFY_OK;
