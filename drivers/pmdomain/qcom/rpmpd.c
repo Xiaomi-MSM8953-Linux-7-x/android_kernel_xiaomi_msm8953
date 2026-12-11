@@ -12,6 +12,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
 #include <linux/soc/qcom/smd-rpm.h>
+#include <linux/suspend.h>
 
 #include <dt-bindings/power/qcom-rpmpd.h>
 
@@ -1219,12 +1220,42 @@ static void rpmpd_sync_state(struct device *dev)
 	mutex_unlock(&rpmpd_lock);
 }
 
+/* With /sys/power/pm_debug_messages: what is asked of the rails through sleep */
+static int rpmpd_suspend_noirq(struct device *dev)
+{
+	const struct rpmpd_desc *desc = of_device_get_match_data(dev);
+	struct rpmpd *pd;
+	unsigned int i;
+
+	guard(mutex)(&rpmpd_lock);
+
+	for (i = 0; i < desc->num_pds; i++) {
+		pd = desc->rpmpds[i];
+		if (!pd || !pd->enabled)
+			continue;
+
+		if (!pd->state_synced)
+			pm_pr_dbg("rpmpd: %s is held at its highest, not synced\n",
+				  pd->pd.name);
+		else if (pd->corner && !pd->active_only)
+			pm_pr_dbg("rpmpd: %s stays at %u through sleep\n",
+				  pd->pd.name, pd->corner);
+	}
+
+	return 0;
+}
+
+static const struct dev_pm_ops rpmpd_pm_ops = {
+	NOIRQ_SYSTEM_SLEEP_PM_OPS(rpmpd_suspend_noirq, NULL)
+};
+
 static struct platform_driver rpmpd_driver = {
 	.driver = {
 		.name = "qcom-rpmpd",
 		.of_match_table = rpmpd_match_table,
 		.suppress_bind_attrs = true,
 		.sync_state = rpmpd_sync_state,
+		.pm = pm_sleep_ptr(&rpmpd_pm_ops),
 	},
 	.probe = rpmpd_probe,
 };
