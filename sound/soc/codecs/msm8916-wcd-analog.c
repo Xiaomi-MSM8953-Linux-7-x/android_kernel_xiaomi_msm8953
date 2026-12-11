@@ -1281,6 +1281,15 @@ static irqreturn_t mbhc_btn_press_irq_handler(int irq, void *arg)
 	btn_result = snd_soc_component_read(component, CDC_A_MBHC_RESULT_1) &
 				  CDC_A_MBHC_RESULT_1_BTN_RESULT_MASK;
 
+	/*
+	 * With nothing plugged in the microphone line floats and the
+	 * comparators see buttons at times. Only button 0 means something
+	 * then, for telling a headset from headphones. The release would
+	 * not be reported either, leaving the key down for good.
+	 */
+	if (priv->detect_accessory_type && btn_result)
+		return IRQ_HANDLED;
+
 	switch (btn_result) {
 	case 0xf:
 		snd_soc_jack_report(priv->jack, SND_JACK_BTN_4, btn_mask);
