@@ -3542,9 +3542,10 @@ struct wcn36xx_hal_ns_offload_params {
 	/* make it DWORD aligned */
 	u8 reserved2;
 
+	u8 bss_index;
+
 	/* slot index for this offload */
 	u32 slot_index;
-	u8 bss_index;
 } __packed;
 
 struct wcn36xx_hal_host_offload_req {
