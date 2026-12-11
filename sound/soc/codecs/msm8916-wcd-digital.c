@@ -9,6 +9,7 @@
 #include <linux/clk.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/mfd/syscon.h>
 #include <sound/soc.h>
@@ -226,6 +227,7 @@ struct wcd_iir_filter_ctl {
 
 struct msm8916_wcd_digital_priv {
 	struct clk *ahbclk, *mclk;
+	struct regmap *regmap;
 };
 
 static const unsigned long rx_gain_reg[] = {
@@ -430,12 +432,20 @@ static int msm8x16_wcd_get_iir_band_audio_mixer(
 	int iir_idx = ctl->iir_idx;
 	int band_idx = ctl->band_idx;
 	u32 coeff[BAND_MAX];
+	int ret;
+
+	/* The coefficients are not cached, reading them takes the clocks */
+	ret = pm_runtime_resume_and_get(component->dev);
+	if (ret < 0)
+		return ret;
 
 	coeff[0] = get_iir_band_coeff(component, iir_idx, band_idx, 0);
 	coeff[1] = get_iir_band_coeff(component, iir_idx, band_idx, 1);
 	coeff[2] = get_iir_band_coeff(component, iir_idx, band_idx, 2);
 	coeff[3] = get_iir_band_coeff(component, iir_idx, band_idx, 3);
 	coeff[4] = get_iir_band_coeff(component, iir_idx, band_idx, 4);
+
+	pm_runtime_put(component->dev);
 
 	memcpy(ucontrol->value.bytes.data, &coeff[0], params->max);
 
@@ -475,8 +485,14 @@ static int msm8x16_wcd_put_iir_band_audio_mixer(
 	int iir_idx = ctl->iir_idx;
 	int band_idx = ctl->band_idx;
 	u32 coeff[BAND_MAX];
+	int ret;
 
 	memcpy(&coeff[0], ucontrol->value.bytes.data, params->max);
+
+	/* The coefficients are not cached, writing them takes the clocks */
+	ret = pm_runtime_resume_and_get(component->dev);
+	if (ret < 0)
+		return ret;
 
 	/* Mask top bit it is reserved */
 	/* Updates addr automatically for each B2 write */
@@ -489,6 +505,8 @@ static int msm8x16_wcd_put_iir_band_audio_mixer(
 	set_iir_band_coeff(component, iir_idx, band_idx, coeff[2]);
 	set_iir_band_coeff(component, iir_idx, band_idx, coeff[3]);
 	set_iir_band_coeff(component, iir_idx, band_idx, coeff[4]);
+
+	pm_runtime_put(component->dev);
 
 	return 0;
 }
@@ -1148,44 +1166,87 @@ static const struct snd_soc_component_driver msm8916_wcd_digital = {
 	.num_dapm_widgets	= ARRAY_SIZE(msm8916_wcd_digital_dapm_widgets),
 	.dapm_routes		= msm8916_wcd_digital_audio_map,
 	.num_dapm_routes	= ARRAY_SIZE(msm8916_wcd_digital_audio_map),
-	.idle_bias_on		= 1,
+	/*
+	 * No idle bias: DAPM then holds a runtime PM reference from the
+	 * first widget it powers up to the last one it powers down, which is
+	 * what keeps the clocks on for as long as a path is in use.
+	 */
 	.use_pmdown_time	= 1,
 	.endianness		= 1,
 };
+
+static bool msm8916_wcd_digital_accessible_reg(struct device *dev,
+					       unsigned int reg)
+{
+	switch (reg) {
+	case LPASS_CDC_CLK_RX_RESET_CTL ... LPASS_CDC_CLK_SD_CTL:
+	case LPASS_CDC_RX1_B1_CTL ... LPASS_CDC_RX3_VOL_CTL_B2_CTL:
+	case LPASS_CDC_TOP_GAIN_UPDATE ... LPASS_CDC_TOP_CTL:
+	case LPASS_CDC_DEBUG_DESER1_CTL ... LPASS_CDC_DEBUG_B3_CTL_CFG:
+	case LPASS_CDC_IIR1_GAIN_B1_CTL ... LPASS_CDC_IIR1_COEF_B2_CTL:
+	case LPASS_CDC_IIR2_GAIN_B1_CTL ... LPASS_CDC_IIR2_COEF_B2_CTL:
+	case LPASS_CDC_CONN_RX1_B1_CTL ... LPASS_CDC_CONN_TX_B1_CTL:
+	case LPASS_CDC_CONN_EQ1_B1_CTL ... LPASS_CDC_CONN_TX_I2S_SD1_CTL:
+	case LPASS_CDC_TX1_VOL_CTL_TIMER ... LPASS_CDC_TX1_DMIC_CTL:
+	case LPASS_CDC_TX2_VOL_CTL_TIMER ... LPASS_CDC_TX2_DMIC_CTL:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool msm8916_wcd_digital_volatile_reg(struct device *dev,
+					     unsigned int reg)
+{
+	switch (reg) {
+	/*
+	 * The coefficients of a filter are all behind one address and one
+	 * data register, and writing the data moves the address on. Neither
+	 * tells what the filter holds, so they must not be written back from
+	 * the cache.
+	 */
+	case LPASS_CDC_IIR1_COEF_B1_CTL:
+	case LPASS_CDC_IIR1_COEF_B2_CTL:
+	case LPASS_CDC_IIR2_COEF_B1_CTL:
+	case LPASS_CDC_IIR2_COEF_B2_CTL:
+		return true;
+	default:
+		return false;
+	}
+}
 
 static const struct regmap_config msm8916_codec_regmap_config = {
 	.reg_bits = 32,
 	.reg_stride = 4,
 	.val_bits = 32,
 	.max_register = LPASS_CDC_TX2_DMIC_CTL,
-	.cache_type = REGCACHE_FLAT,
+	.readable_reg = msm8916_wcd_digital_accessible_reg,
+	.writeable_reg = msm8916_wcd_digital_accessible_reg,
+	.volatile_reg = msm8916_wcd_digital_volatile_reg,
+	.cache_type = REGCACHE_FLAT_S,
 };
 
-static int msm8916_wcd_digital_probe(struct platform_device *pdev)
+static int msm8916_wcd_digital_runtime_suspend(struct device *dev)
 {
-	struct msm8916_wcd_digital_priv *priv;
-	struct device *dev = &pdev->dev;
-	void __iomem *base;
-	struct regmap *digital_map;
+	struct msm8916_wcd_digital_priv *priv = dev_get_drvdata(dev);
+
+	/*
+	 * The registers can only be accessed with the clocks on. They keep
+	 * their values without them, so what is written from here on only
+	 * has to be kept in the cache until the clocks are back.
+	 */
+	regcache_cache_only(priv->regmap, true);
+
+	clk_disable_unprepare(priv->mclk);
+	clk_disable_unprepare(priv->ahbclk);
+
+	return 0;
+}
+
+static int msm8916_wcd_digital_runtime_resume(struct device *dev)
+{
+	struct msm8916_wcd_digital_priv *priv = dev_get_drvdata(dev);
 	int ret;
-
-	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
-	if (!priv)
-		return -ENOMEM;
-
-	base = devm_platform_ioremap_resource(pdev, 0);
-	if (IS_ERR(base))
-		return PTR_ERR(base);
-
-	digital_map =
-	    devm_regmap_init_mmio(&pdev->dev, base,
-				  &msm8916_codec_regmap_config);
-	if (IS_ERR(digital_map))
-		return PTR_ERR(digital_map);
-
-	ret = msm8916_wcd_digital_get_clks(pdev, priv);
-	if (ret < 0)
-		return ret;
 
 	ret = clk_prepare_enable(priv->ahbclk);
 	if (ret < 0) {
@@ -1196,33 +1257,122 @@ static int msm8916_wcd_digital_probe(struct platform_device *pdev)
 	ret = clk_prepare_enable(priv->mclk);
 	if (ret < 0) {
 		dev_err(dev, "failed to enable mclk %d\n", ret);
-		goto err_clk;
+		goto err_ahbclk;
 	}
 
-	dev_set_drvdata(dev, priv);
+	regcache_cache_only(priv->regmap, false);
 
-	ret = devm_snd_soc_register_component(dev, &msm8916_wcd_digital,
-				      msm8916_wcd_digital_dai,
-				      ARRAY_SIZE(msm8916_wcd_digital_dai));
-	if (ret)
+	/* Does nothing unless a register was written with the clocks off */
+	ret = regcache_sync(priv->regmap);
+	if (ret < 0) {
+		dev_err(dev, "failed to sync the registers %d\n", ret);
 		goto err_mclk;
+	}
 
 	return 0;
 
 err_mclk:
+	regcache_cache_only(priv->regmap, true);
 	clk_disable_unprepare(priv->mclk);
-err_clk:
+err_ahbclk:
 	clk_disable_unprepare(priv->ahbclk);
 	return ret;
 }
 
-static void msm8916_wcd_digital_remove(struct platform_device *pdev)
+static void msm8916_wcd_digital_clk_off(void *data)
 {
-	struct msm8916_wcd_digital_priv *priv = dev_get_drvdata(&pdev->dev);
+	struct device *dev = data;
 
-	clk_disable_unprepare(priv->mclk);
-	clk_disable_unprepare(priv->ahbclk);
+	/* Runtime PM is disabled by now, and may have left the clocks on */
+	if (pm_runtime_status_suspended(dev))
+		return;
+
+	msm8916_wcd_digital_runtime_suspend(dev);
+	pm_runtime_set_suspended(dev);
 }
+
+static int msm8916_wcd_digital_probe(struct platform_device *pdev)
+{
+	struct msm8916_wcd_digital_priv *priv;
+	struct device *dev = &pdev->dev;
+	void __iomem *base;
+	unsigned int reg, val;
+	int ret;
+
+	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
+	if (!priv)
+		return -ENOMEM;
+
+	base = devm_platform_ioremap_resource(pdev, 0);
+	if (IS_ERR(base))
+		return PTR_ERR(base);
+
+	priv->regmap = devm_regmap_init_mmio(dev, base,
+					     &msm8916_codec_regmap_config);
+	if (IS_ERR(priv->regmap))
+		return PTR_ERR(priv->regmap);
+
+	ret = msm8916_wcd_digital_get_clks(pdev, priv);
+	if (ret < 0)
+		return ret;
+
+	dev_set_drvdata(dev, priv);
+
+	ret = msm8916_wcd_digital_runtime_resume(dev);
+	if (ret < 0)
+		return ret;
+
+	pm_runtime_get_noresume(dev);
+	pm_runtime_set_active(dev);
+
+	ret = devm_add_action_or_reset(dev, msm8916_wcd_digital_clk_off, dev);
+	if (ret)
+		goto err_pm;
+
+	/*
+	 * Read every register once while the clocks are on, for the controls
+	 * and DAPM to find them all in the cache when the clocks are off.
+	 */
+	for (reg = 0; reg <= msm8916_codec_regmap_config.max_register;
+	     reg += msm8916_codec_regmap_config.reg_stride) {
+		if (!msm8916_wcd_digital_accessible_reg(dev, reg) ||
+		    msm8916_wcd_digital_volatile_reg(dev, reg))
+			continue;
+
+		ret = regmap_read(priv->regmap, reg, &val);
+		if (ret)
+			goto err_pm;
+	}
+
+	ret = devm_pm_runtime_enable(dev);
+	if (ret)
+		goto err_pm;
+
+	ret = devm_snd_soc_register_component(dev, &msm8916_wcd_digital,
+				      msm8916_wcd_digital_dai,
+				      ARRAY_SIZE(msm8916_wcd_digital_dai));
+
+	/* The clocks go off here, until something needs the codec */
+	pm_runtime_put_sync(dev);
+
+	return ret;
+
+err_pm:
+	pm_runtime_put_noidle(dev);
+	return ret;
+}
+
+static const struct dev_pm_ops msm8916_wcd_digital_pm_ops = {
+	/*
+	 * Late, for the card to have powered the paths down first: a path
+	 * that was in use when the system went to sleep leaves the device
+	 * active, and it is not allowed to suspend by itself by then.
+	 */
+	LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+				 pm_runtime_force_resume)
+	RUNTIME_PM_OPS(msm8916_wcd_digital_runtime_suspend,
+		       msm8916_wcd_digital_runtime_resume, NULL)
+};
 
 static const struct of_device_id msm8916_wcd_digital_match_table[] = {
 	{ .compatible = "qcom,msm8916-wcd-digital-codec" },
@@ -1235,9 +1385,9 @@ static struct platform_driver msm8916_wcd_digital_driver = {
 	.driver = {
 		   .name = "msm8916-wcd-digital-codec",
 		   .of_match_table = msm8916_wcd_digital_match_table,
+		   .pm = pm_ptr(&msm8916_wcd_digital_pm_ops),
 	},
 	.probe = msm8916_wcd_digital_probe,
-	.remove = msm8916_wcd_digital_remove,
 };
 
 module_platform_driver(msm8916_wcd_digital_driver);
