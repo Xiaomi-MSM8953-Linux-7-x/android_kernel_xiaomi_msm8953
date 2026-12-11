@@ -2672,7 +2672,7 @@
 		ipa: ipa@7900000 {
 			compatible = "qcom,ipa-lite-v2.6";
 			reg = <0x7900000 0x47000>;
-			clocks = <&rpmcc RPM_SMD_IPA_CLK>;
+			clocks = <&rpmcc RPM_SMD_IPA_A_CLK>;
 			interrupts = <GIC_SPI 228 IRQ_TYPE_EDGE_RISING>,
 				     <GIC_SPI 230 IRQ_TYPE_LEVEL_HIGH>;
 			interrupt-names = "ipa", "dma";
