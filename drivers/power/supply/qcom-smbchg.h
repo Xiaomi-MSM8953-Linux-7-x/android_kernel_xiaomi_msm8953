@@ -279,6 +279,12 @@ struct smbchg_chip {
 	bool hvdcp_9v;
 	struct usb_role_switch *role_sw;
 	enum usb_role last_role;
+	/* What the inputs were last set up for, and whether to do it again */
+	unsigned long redetect;
+	bool usb_present;
+	bool otg_present;
+	bool otg_vbus;
+	enum power_supply_usb_type usb_type;
 	u16 role_sw_timeout;
 	/* prevent races with reset work */
 	struct mutex otg_lock;

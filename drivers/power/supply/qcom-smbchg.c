@@ -997,6 +997,7 @@ static void smbchg_detect_work(struct work_struct *work)
 	enum power_supply_usb_type usb_type;
 	enum usb_role usb_role = USB_ROLE_NONE;
 	bool has_role_sw = smbchg_check_role_switch(chip, otg_present);
+	bool otg_vbus;
 	int ret;
 
 	dev_dbg(chip->dev, "USB %spresent\n", usb_present ? "" : "not ");
@@ -1006,6 +1007,22 @@ static void smbchg_detect_work(struct work_struct *work)
 
 	if (!otg_present && has_role_sw)
 		smbchg_otg_switch(chip, false);
+
+	otg_vbus = smbchg_otg_is_enabled(chip->otg_reg) > 0;
+
+	/*
+	 * This also runs on every resume, for what changed while suspended
+	 * with no interrupt left of it. Inputs that are as they were set up
+	 * for are left alone: setting them up again restarts AICL and the
+	 * HVDCP handshake of a charger, and tells user space of changes that
+	 * did not happen, each of which wakes it up and is in the way of the
+	 * next suspend.
+	 */
+	if (!test_and_clear_bit(0, &chip->redetect) &&
+	    usb_present == chip->usb_present &&
+	    otg_present == chip->otg_present &&
+	    otg_vbus == chip->otg_vbus && usb_type == chip->usb_type)
+		goto role;
 
 	/*
 	 * Prepare for running AICL to find a suitable input current
@@ -1021,6 +1038,7 @@ static void smbchg_detect_work(struct work_struct *work)
 		if (ret) {
 			dev_err(chip->dev, "Failed to enable AICL: %pe\n",
 				ERR_PTR(ret));
+			set_bit(0, &chip->redetect);
 			return;
 		}
 
@@ -1030,6 +1048,7 @@ static void smbchg_detect_work(struct work_struct *work)
 			dev_err(chip->dev,
 				"Failed to enable USB charge path: %pe\n",
 				ERR_PTR(ret));
+			set_bit(0, &chip->redetect);
 			return;
 		}
 
@@ -1060,6 +1079,12 @@ static void smbchg_detect_work(struct work_struct *work)
 
 	smbchg_extcon_update(chip, usb_present, otg_present);
 
+	chip->usb_present = usb_present;
+	chip->otg_present = otg_present;
+	chip->otg_vbus = otg_vbus;
+	chip->usb_type = usb_type;
+
+role:
 	if (!has_role_sw)
 		return;
 
@@ -1160,6 +1185,7 @@ static irqreturn_t smbchg_handle_usb_source_detect(int irq, void *data)
 	struct smbchg_chip *chip = data;
 
 	pm_wakeup_event(chip->dev, 500);
+	set_bit(0, &chip->redetect);
 	schedule_delayed_work(&chip->detect_work, msecs_to_jiffies(20));
 	power_supply_changed(chip->usb_psy);
 
@@ -1250,6 +1276,7 @@ static irqreturn_t smbchg_handle_usbid_change(int irq, void *data)
 	 * 5ms for good measure.
 	 */
 
+	set_bit(0, &chip->redetect);
 	schedule_delayed_work(&chip->detect_work, msecs_to_jiffies(20));
 
 	return IRQ_HANDLED;
@@ -1925,6 +1952,7 @@ static int smbchg_probe(struct platform_device *pdev)
 	mutex_init(&chip->otg_lock);
 	INIT_DELAYED_WORK(&chip->otg_reset_work, smbchg_otg_reset_work);
 	INIT_DELAYED_WORK(&chip->detect_work, smbchg_detect_work);
+	set_bit(0, &chip->redetect);
 	INIT_DELAYED_WORK(&chip->hvdcp_work, smbchg_hvdcp_work);
 
 	/* Initialize OTG regulator */
