@@ -243,7 +243,7 @@ static void pmi8994_fg_sram_release_access(struct pmi8994_fg_chip *chip, bool im
 
 	ret = wait_event_timeout(chip->sram_waitq,
 				 !pmi8994_fg_sram_check_access(chip),
-				 secs_to_jiffies(MEM_IF_TIMEOUT_MS));
+				 msecs_to_jiffies(MEM_IF_TIMEOUT_MS));
 	if (ret <= 0)
 		dev_err(chip->dev, "SRAM release timeout\n");
 }
