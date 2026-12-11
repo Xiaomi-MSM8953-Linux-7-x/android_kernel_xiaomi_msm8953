@@ -16,6 +16,8 @@
 struct q6voice_path_runtime {
 	struct q6voice_session *sessions[Q6VOICE_SERVICE_COUNT];
 	unsigned int started;
+	/* The call runs in the DSP, on the ports the vocproc was made for */
+	bool running;
 };
 
 struct q6voice_path {
@@ -34,6 +36,11 @@ struct q6voice {
 	/* Microphone of the calls muted, for the running and the next ones */
 	bool tx_mute;
 };
+
+static bool q6voice_path_routed(struct q6voice_path *p)
+{
+	return p->tx_port && p->rx_port;
+}
 
 static int q6voice_path_start(struct q6voice_path *p)
 {
@@ -82,6 +89,8 @@ static int q6voice_path_start(struct q6voice_path *p)
 	if (READ_ONCE(p->v->tx_mute) && q6cvp_set_tx_mute(cvp, true))
 		dev_warn(dev, "failed to mute the microphone\n");
 
+	p->runtime->running = true;
+
 	return ret;
 
 start_err:
@@ -118,6 +127,10 @@ int q6voice_start(struct q6voice *v, enum q6voice_path_type path, bool capture)
 	if (p->runtime->started != 3)
 		goto out;
 
+	/* Not routed to a device yet: the call starts when it is */
+	if (!q6voice_path_routed(p))
+		goto out;
+
 	ret = q6voice_path_start(p);
 	if (ret) {
 		p->runtime->started &= ~BIT(capture);
@@ -151,6 +164,8 @@ static void q6voice_path_stop(struct q6voice_path *p)
 	ret = q6cvp_enable(cvp, false);
 	if (ret)
 		dev_err(dev, "failed to disable cvp: %d\n", ret);
+
+	p->runtime->running = false;
 }
 
 static void q6voice_path_destroy(struct q6voice_path *p)
@@ -176,7 +191,7 @@ int q6voice_stop(struct q6voice *v, enum q6voice_path_type path, bool capture)
 	if (!p->runtime || !(p->runtime->started & BIT(capture)))
 		goto out;
 
-	if (p->runtime->started == 3)
+	if (p->runtime->running)
 		q6voice_path_stop(p);
 
 	p->runtime->started &= ~BIT(capture);
@@ -204,7 +219,7 @@ static void q6voice_free(void *data)
 				 "q6voice_remove() called while path %d is active\n",
 				 path);
 
-			if (p->runtime->started == 3)
+			if (p->runtime->running)
 				q6voice_path_stop(p);
 			q6voice_path_destroy(p);
 		}
@@ -253,15 +268,47 @@ int q6voice_get_port(struct q6voice *v, enum q6voice_path_type path,
 }
 EXPORT_SYMBOL_GPL(q6voice_get_port);
 
+/*
+ * A vocproc is made for one pair of device ports. To move a running call to
+ * another port (from the earpiece to a loudspeaker behind another interface,
+ * say), or to take it off a port that is about to stop, the call is stopped
+ * in the DSP, and started again with a new vocproc once it has both of its
+ * ports. The voice stream and the session with the modem are kept.
+ */
 void q6voice_set_port(struct q6voice *v, enum q6voice_path_type path,
 		      bool capture, int index)
 {
 	struct q6voice_path *p = &v->paths[path];
+	struct q6voice_path_runtime *runtime;
+	int *port = capture ? &p->tx_port : &p->rx_port;
 
-	if (capture)
-		p->tx_port = index;
-	else
-		p->rx_port = index;
+	mutex_lock(&p->lock);
+	if (*port == index)
+		goto out;
+
+	*port = index;
+
+	runtime = p->runtime;
+	if (!runtime || runtime->started != 3)
+		goto out;
+
+	dev_dbg(v->dev, "path %d: %s port %d\n", path, capture ? "tx" : "rx",
+		index);
+
+	if (runtime->running)
+		q6voice_path_stop(p);
+
+	if (runtime->sessions[Q6VOICE_SERVICE_CVP]) {
+		q6voice_session_release(runtime->sessions[Q6VOICE_SERVICE_CVP]);
+		runtime->sessions[Q6VOICE_SERVICE_CVP] = NULL;
+	}
+
+	if (q6voice_path_routed(p) && q6voice_path_start(p))
+		dev_err(v->dev, "failed to start path %d on its new ports\n",
+			path);
+
+out:
+	mutex_unlock(&p->lock);
 }
 EXPORT_SYMBOL_GPL(q6voice_set_port);
 
@@ -282,7 +329,7 @@ int q6voice_set_tx_mute(struct q6voice *v, bool mute)
 		struct q6voice_path *p = &v->paths[path];
 
 		mutex_lock(&p->lock);
-		if (p->runtime && p->runtime->started == 3) {
+		if (p->runtime && p->runtime->running) {
 			int err = q6cvp_set_tx_mute(p->runtime->sessions[Q6VOICE_SERVICE_CVP],
 						    mute);
 			if (err)
