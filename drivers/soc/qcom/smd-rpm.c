@@ -128,6 +128,11 @@ int qcom_rpm_smd_write(struct qcom_smd_rpm *rpm,
 	pkt->req.data_len = cpu_to_le32(count);
 	memcpy(pkt->payload, buf, count);
 
+	dev_dbg(rpm->dev, "request %u: %s set, %p4cb %u: %*ph from %ps\n",
+		msg_id - 1, state == QCOM_SMD_RPM_SLEEP_STATE ? "sleep" : "active",
+		&pkt->req.type, id, (int)min_t(size_t, count, 36), buf,
+		__builtin_return_address(0));
+
 	ret = rpmsg_send(rpm->rpm_channel, pkt, size);
 	if (ret)
 		goto out;
