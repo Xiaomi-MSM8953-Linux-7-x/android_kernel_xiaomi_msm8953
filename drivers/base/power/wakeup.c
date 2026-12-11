@@ -576,6 +576,12 @@ static void wakeup_source_activate(struct wakeup_source *ws)
 	trace_wakeup_source_activate(ws->name, cec);
 }
 
+static void __pm_system_wakeup(void)
+{
+	atomic_inc(&pm_abort_suspend);
+	s2idle_wake();
+}
+
 /**
  * wakeup_source_report_event - Report wakeup event using the given source.
  * @ws: Wakeup source to report the event for.
@@ -591,8 +597,12 @@ static void wakeup_source_report_event(struct wakeup_source *ws, bool hard)
 	if (!ws->active)
 		wakeup_source_activate(ws);
 
-	if (hard)
-		pm_system_wakeup();
+	if (hard) {
+		/* An interrupt names itself, a wakeup source has to be named */
+		if (pm_suspend_target_state != PM_SUSPEND_ON)
+			log_abnormal_wakeup_reason("wakeup source %s", ws->name);
+		__pm_system_wakeup();
+	}
 }
 
 /**
@@ -936,8 +946,14 @@ EXPORT_SYMBOL_GPL(pm_wakeup_pending);
 
 void pm_system_wakeup(void)
 {
-	atomic_inc(&pm_abort_suspend);
-	s2idle_wake();
+	/*
+	 * Whoever wakes the system up without an interrupt armed for it or a
+	 * wakeup source to report is known by its address only: the first
+	 * reason logged is the one kept, this one is for want of a better.
+	 */
+	if (pm_suspend_target_state != PM_SUSPEND_ON)
+		log_abnormal_wakeup_reason("%ps", __builtin_return_address(0));
+	__pm_system_wakeup();
 }
 EXPORT_SYMBOL_GPL(pm_system_wakeup);
 
@@ -1033,7 +1049,7 @@ void pm_system_irq_wakeup(unsigned int irq_number)
 
 	if (irq_number) {
 		log_irq_wakeup_reason(irq_number);
-		pm_system_wakeup();
+		__pm_system_wakeup();
 	}
 }
 
