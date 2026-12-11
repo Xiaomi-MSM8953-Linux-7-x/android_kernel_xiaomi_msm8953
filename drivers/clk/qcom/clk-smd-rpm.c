@@ -15,6 +15,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/soc/qcom/smd-rpm.h>
+#include <linux/suspend.h>
 
 #include <dt-bindings/clock/qcom,rpmcc.h>
 
@@ -1423,10 +1424,34 @@ err:
 	return ret;
 }
 
+/* With /sys/power/pm_debug_messages: the clocks asked for through sleep */
+static int rpm_smd_clk_suspend_noirq(struct device *dev)
+{
+	const struct rpm_smd_clk_desc *desc = of_device_get_match_data(dev);
+	const struct clk_smd_rpm *r;
+	size_t i;
+
+	guard(mutex)(&rpm_smd_clk_lock);
+
+	for (i = 0; i < desc->num_clks; i++) {
+		r = desc->clks[i];
+		if (r && r->enabled && !r->active_only && r->rate)
+			pm_pr_dbg("rpmcc: %s stays on through sleep\n",
+				  clk_hw_get_name(&r->hw));
+	}
+
+	return 0;
+}
+
+static const struct dev_pm_ops rpm_smd_clk_pm_ops = {
+	NOIRQ_SYSTEM_SLEEP_PM_OPS(rpm_smd_clk_suspend_noirq, NULL)
+};
+
 static struct platform_driver rpm_smd_clk_driver = {
 	.driver = {
 		.name = "qcom-clk-smd-rpm",
 		.of_match_table = rpm_smd_clk_match_table,
+		.pm = pm_sleep_ptr(&rpm_smd_clk_pm_ops),
 	},
 	.probe = rpm_smd_clk_probe,
 };
