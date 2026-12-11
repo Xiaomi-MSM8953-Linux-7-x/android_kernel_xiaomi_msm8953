@@ -61,6 +61,9 @@ struct rpmpd {
 	unsigned int max_state;
 	__le32 key;
 	bool state_synced;
+	/* The corner the RPM has in each set, of the resource shared with the peer */
+	unsigned int sent_corner[QCOM_SMD_RPM_STATE_NUM];
+	bool sent_valid[QCOM_SMD_RPM_STATE_NUM];
 };
 
 struct rpmpd_desc {
@@ -967,6 +970,18 @@ static const struct of_device_id rpmpd_match_table[] = {
 };
 MODULE_DEVICE_TABLE(of, rpmpd_match_table);
 
+static void rpmpd_set_sent(struct rpmpd *pd, int state, bool valid,
+			   unsigned int corner)
+{
+	pd->sent_valid[state] = valid;
+	pd->sent_corner[state] = corner;
+
+	if (pd->peer) {
+		pd->peer->sent_valid[state] = valid;
+		pd->peer->sent_corner[state] = corner;
+	}
+}
+
 static int rpmpd_send_enable(struct rpmpd *pd, bool enable)
 {
 	struct rpmpd_req req = {
@@ -974,6 +989,10 @@ static int rpmpd_send_enable(struct rpmpd *pd, bool enable)
 		.nbytes = cpu_to_le32(sizeof(u32)),
 		.value = cpu_to_le32(enable),
 	};
+
+	/* What becomes of the corner of a resource switched off is not known */
+	rpmpd_set_sent(pd, QCOM_SMD_RPM_ACTIVE_STATE, false, 0);
+	rpmpd_set_sent(pd, QCOM_SMD_RPM_SLEEP_STATE, false, 0);
 
 	return qcom_rpm_smd_write(rpmpd_smd_rpm, QCOM_SMD_RPM_ACTIVE_STATE,
 				  pd->res_type, pd->res_id, &req, sizeof(req));
@@ -986,9 +1005,20 @@ static int rpmpd_send_corner(struct rpmpd *pd, int state, unsigned int corner)
 		.nbytes = cpu_to_le32(sizeof(u32)),
 		.value = cpu_to_le32(corner),
 	};
+	int ret;
 
-	return qcom_rpm_smd_write(rpmpd_smd_rpm, state, pd->res_type, pd->res_id,
-				  &req, sizeof(req));
+	/*
+	 * Every change of one set is aggregated and written for both: do not
+	 * make the RPM take again, and answer, what it already has.
+	 */
+	if (pd->sent_valid[state] && pd->sent_corner[state] == corner)
+		return 0;
+
+	ret = qcom_rpm_smd_write(rpmpd_smd_rpm, state, pd->res_type, pd->res_id,
+				 &req, sizeof(req));
+	rpmpd_set_sent(pd, state, !ret, corner);
+
+	return ret;
 }
 
 static void to_active_sleep(struct rpmpd *pd, unsigned int corner,
