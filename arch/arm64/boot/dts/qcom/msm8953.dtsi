@@ -314,9 +314,15 @@
 		nvmem-cells = <&cpu_speed_bin>;
 		opp-shared;
 
+		/*
+		 * The first bandwidth is the memory clock the CPU frequency asks
+		 * for: 211, 428, 748, 846 and 930 MHz times the 8 bytes of the
+		 * bus, written the way the vendor kernel sends them (whole
+		 * MiB/s), so that the RPM is asked for a rate it has.
+		 */
 		opp-614400 {
 			opp-hz = /bits/ 64 <614400000>;
-			opp-peak-kBps = <806400>, <307200>;
+			opp-peak-kBps = <1687158>, <307200>;
 			opp-avg-kBps = <512000>, <0>;
 			opp-supported-hw = <0x4500>;
 			opp-suspend;
@@ -325,7 +331,7 @@
 		};
 		opp-652800 {
 			opp-hz = /bits/ 64 <652800000>;
-			opp-peak-kBps = <806400>, <320900>;
+			opp-peak-kBps = <1687158>, <320900>;
 			opp-avg-kBps = <512000>, <0>;
 			opp-supported-hw = <0xc5>;
 			opp-suspend;
@@ -334,7 +340,7 @@
 		};
 		opp-844800 {
 			opp-hz = /bits/ 64 <844800000>;
-			opp-peak-kBps = <3400000>, <389400>;
+			opp-peak-kBps = <3423600>, <389400>;
 			opp-avg-kBps = <512000>, <0>;
 			opp-supported-hw = <0x45c5>;
 			required-opps = <&cpr_opp_8448>;
@@ -342,7 +348,7 @@
 		};
 		opp-1036800 {
 			opp-hz = /bits/ 64 <1036800000>;
-			opp-peak-kBps = <4200000>, <499200>;
+			opp-peak-kBps = <3423600>, <499200>;
 			opp-avg-kBps = <512000>, <0>;
 			opp-supported-hw = <0x45c5>;
 			required-opps = <&cpr_opp_10368>;
@@ -350,7 +356,7 @@
 		};
 		opp-1228800 {
 			opp-hz = /bits/ 64 <1228800000>;
-			opp-peak-kBps = <5000000>, <612100>;
+			opp-peak-kBps = <5983174>, <612100>;
 			opp-avg-kBps = <512000>, <0>;
 			opp-supported-hw = <0x45c5>;
 			required-opps = <&cpr_opp_12288>;
@@ -358,7 +364,7 @@
 		};
 		opp-1420800 {
 			opp-hz = /bits/ 64 <1420800000>;
-			opp-peak-kBps = <5800000>, <716800>;
+			opp-peak-kBps = <6767509>, <716800>;
 			opp-avg-kBps = <512000>, <0>;
 			opp-supported-hw = <0x45c5>;
 			required-opps = <&cpr_opp_14208>;
@@ -366,7 +372,7 @@
 		};
 		opp-1612800 {
 			opp-hz = /bits/ 64 <1612800000>;
-			opp-peak-kBps = <6600000>, <778900>;
+			opp-peak-kBps = <6767509>, <778900>;
 			opp-avg-kBps = <512000>, <0>;
 			opp-supported-hw = <0x45c5>;
 			required-opps = <&cpr_opp_16128>;
@@ -374,7 +380,7 @@
 		};
 		opp-1804800 {
 			opp-hz = /bits/ 64 <1804800000>;
-			opp-peak-kBps = <7400000>, <787200>;
+			opp-peak-kBps = <7439646>, <787200>;
 			opp-avg-kBps = <512000>, <0>;
 			opp-supported-hw = <0x45c5>;
 			required-opps = <&cpr_opp_18048>;
@@ -382,7 +388,7 @@
 		};
 		opp-2016000 {
 			opp-hz = /bits/ 64 <2016000000>;
-			opp-peak-kBps = <7400000>, <787200>;
+			opp-peak-kBps = <7439646>, <787200>;
 			opp-avg-kBps = <512000>, <0>;
 			opp-supported-hw = <0x85>;
 			required-opps = <&cpr_opp_20160>;
@@ -390,7 +396,7 @@
 		};
 		opp-2208000 {
 			opp-hz = /bits/ 64 <2208000000>;
-			opp-peak-kBps = <7400000>, <787200>;
+			opp-peak-kBps = <7439646>, <787200>;
 			opp-avg-kBps = <512000>, <0>;
 			opp-supported-hw = <0x80>;
 			required-opps = <&cpr_opp_22080>;
