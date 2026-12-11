@@ -34,9 +34,12 @@
 #define VSS_IVOCPROC_CMD_TOPOLOGY_COMMIT		0x00013198
 #define VSS_ICOMMON_CMD_SET_PARAM_V2			0x0001133D
 #define VSS_IVOLUME_CMD_MUTE_V2				0x0001138B
+#define VSS_IVOLUME_CMD_SET_STEP			0x000112C2
 
 #define VSS_IVOLUME_DIRECTION_TX			0
+#define VSS_IVOLUME_DIRECTION_RX			1
 #define VSS_IVOLUME_MUTE_RAMP_MS			20
+#define VSS_IVOLUME_STEP_RAMP_MS			20
 
 #define VSS_MODULE_CVD_GENERIC				0x0001316E
 #define VSS_PARAM_TX_PORT_ENDPOINT_MEDIA_INFO		0x00013253
@@ -270,6 +273,29 @@ int q6cvp_set_tx_mute(struct q6voice_session *cvp, bool mute)
 	return q6voice_common_send(cvp, &cmd.hdr);
 }
 EXPORT_SYMBOL_GPL(q6cvp_set_tx_mute);
+
+struct vss_ivolume_cmd_set_step_cmd {
+	struct apr_hdr hdr;
+	u16 direction;
+	/* Step of the volume table of the vocproc, 0 the quietest */
+	u32 value;
+	u16 ramp_duration_ms;
+} __packed;
+
+/* Sets the volume the call plays at, as a step of the receive volume */
+int q6cvp_set_rx_volume_step(struct q6voice_session *cvp, u32 step)
+{
+	struct vss_ivolume_cmd_set_step_cmd cmd = { };
+
+	cmd.hdr.pkt_size = sizeof(cmd);
+	cmd.hdr.opcode = VSS_IVOLUME_CMD_SET_STEP;
+	cmd.direction = VSS_IVOLUME_DIRECTION_RX;
+	cmd.value = step;
+	cmd.ramp_duration_ms = VSS_IVOLUME_STEP_RAMP_MS;
+
+	return q6voice_common_send(cvp, &cmd.hdr);
+}
+EXPORT_SYMBOL_GPL(q6cvp_set_rx_volume_step);
 
 int q6cvp_enable(struct q6voice_session *cvp, bool state)
 {

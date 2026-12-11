@@ -28,4 +28,9 @@ void q6voice_set_port(struct q6voice *v, enum q6voice_path_type path,
 bool q6voice_get_tx_mute(struct q6voice *v);
 int q6voice_set_tx_mute(struct q6voice *v, bool mute);
 
+#define Q6VOICE_RX_VOLUME_STEP_MAX	100
+
+int q6voice_get_rx_volume_step(struct q6voice *v);
+int q6voice_set_rx_volume_step(struct q6voice *v, unsigned int step);
+
 #endif /*_Q6_VOICE_H */

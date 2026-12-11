@@ -238,9 +238,42 @@ static int q6voice_dai_put_tx_mute(struct snd_kcontrol *kcontrol,
 	return ret < 0 ? ret : 1;
 }
 
+static int q6voice_dai_get_rx_volume(struct snd_kcontrol *kcontrol,
+				     struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
+	struct q6voice *v = snd_soc_component_get_drvdata(c);
+	int step = q6voice_get_rx_volume_step(v);
+
+	/* Not set yet: the DSP plays at its default, shown as the maximum */
+	ucontrol->value.integer.value[0] = step < 0 ? Q6VOICE_RX_VOLUME_STEP_MAX : step;
+	return 0;
+}
+
+static int q6voice_dai_put_rx_volume(struct snd_kcontrol *kcontrol,
+				     struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
+	struct q6voice *v = snd_soc_component_get_drvdata(c);
+	long step = ucontrol->value.integer.value[0];
+	int ret;
+
+	if (step < 0 || step > Q6VOICE_RX_VOLUME_STEP_MAX)
+		return -EINVAL;
+
+	if (step == q6voice_get_rx_volume_step(v))
+		return 0;
+
+	ret = q6voice_set_rx_volume_step(v, step);
+	return ret < 0 ? ret : 1;
+}
+
 static const struct snd_kcontrol_new q6voice_controls[] = {
 	SOC_SINGLE_BOOL_EXT("Voice Tx Mute", 0,
 			    q6voice_dai_get_tx_mute, q6voice_dai_put_tx_mute),
+	SOC_SINGLE_EXT("Voice Rx Volume", SND_SOC_NOPM, 0,
+		       Q6VOICE_RX_VOLUME_STEP_MAX, 0,
+		       q6voice_dai_get_rx_volume, q6voice_dai_put_rx_volume),
 };
 
 static const struct snd_kcontrol_new cs_voice_tx_mixer_controls[] = {

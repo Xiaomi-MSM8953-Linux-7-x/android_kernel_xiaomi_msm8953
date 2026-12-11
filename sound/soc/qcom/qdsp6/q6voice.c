@@ -35,6 +35,11 @@ struct q6voice {
 	struct q6voice_path paths[Q6VOICE_PATH_COUNT];
 	/* Microphone of the calls muted, for the running and the next ones */
 	bool tx_mute;
+	/*
+	 * Step of the receive volume of the calls, for the running and the
+	 * next ones. Negative until it is set: the DSP keeps its default.
+	 */
+	int rx_volume_step;
 };
 
 static bool q6voice_path_routed(struct q6voice_path *p)
@@ -46,7 +51,7 @@ static int q6voice_path_start(struct q6voice_path *p)
 {
 	struct device *dev = p->v->dev;
 	struct q6voice_session *mvm, *cvp;
-	int ret;
+	int ret, step;
 
 	dev_dbg(dev, "start path %d\n", p->type);
 
@@ -88,6 +93,11 @@ static int q6voice_path_start(struct q6voice_path *p)
 
 	if (READ_ONCE(p->v->tx_mute) && q6cvp_set_tx_mute(cvp, true))
 		dev_warn(dev, "failed to mute the microphone\n");
+
+	/* A new vocproc starts at the default volume of the DSP */
+	step = READ_ONCE(p->v->rx_volume_step);
+	if (step >= 0 && q6cvp_set_rx_volume_step(cvp, step))
+		dev_warn(dev, "failed to set the receive volume\n");
 
 	p->runtime->running = true;
 
@@ -239,6 +249,7 @@ struct q6voice *q6voice_create(struct device *dev)
 		return ERR_PTR(-ENOMEM);
 
 	v->dev = dev;
+	v->rx_volume_step = -1;
 
 	for (path = 0; path < Q6VOICE_PATH_COUNT; ++path) {
 		struct q6voice_path *p = &v->paths[path];
@@ -341,6 +352,42 @@ int q6voice_set_tx_mute(struct q6voice *v, bool mute)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(q6voice_set_tx_mute);
+
+int q6voice_get_rx_volume_step(struct q6voice *v)
+{
+	return READ_ONCE(v->rx_volume_step);
+}
+EXPORT_SYMBOL_GPL(q6voice_get_rx_volume_step);
+
+int q6voice_set_rx_volume_step(struct q6voice *v, unsigned int step)
+{
+	enum q6voice_path_type path;
+	int ret = 0;
+
+	if (step > Q6VOICE_RX_VOLUME_STEP_MAX)
+		return -EINVAL;
+
+	WRITE_ONCE(v->rx_volume_step, step);
+
+	for (path = 0; path < Q6VOICE_PATH_COUNT; ++path) {
+		struct q6voice_path *p = &v->paths[path];
+
+		struct q6voice_session *cvp;
+		int err;
+
+		mutex_lock(&p->lock);
+		if (p->runtime && p->runtime->running) {
+			cvp = p->runtime->sessions[Q6VOICE_SERVICE_CVP];
+			err = q6cvp_set_rx_volume_step(cvp, step);
+			if (err)
+				ret = err;
+		}
+		mutex_unlock(&p->lock);
+	}
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(q6voice_set_rx_volume_step);
 
 MODULE_AUTHOR("Stephan Gerhold <stephan@gerhold.net>");
 MODULE_DESCRIPTION("Q6Voice driver");
