@@ -278,6 +278,8 @@
 		"AMIC1", "MIC BIAS External1",
 		"AMIC2", "MIC BIAS Internal2",
 		"AMIC3", "MIC BIAS External1",
+		"Headphones Amp INL", "HPH_L",
+		"Headphones Amp INR", "HPH_R",
 		"MM_DL1", "MultiMedia1 Playback",
 		"MM_DL3", "MultiMedia3 Playback",
 		"MM_DL4", "MultiMedia4 Playback",
