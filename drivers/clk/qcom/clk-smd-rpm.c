@@ -170,6 +170,9 @@ struct clk_smd_rpm {
 	struct clk_smd_rpm *peer;
 	struct clk_hw hw;
 	unsigned long rate;
+	/* What the RPM has in each set, of the resource shared with the peer */
+	u32 sent_khz[QCOM_SMD_RPM_STATE_NUM];
+	bool sent_valid[QCOM_SMD_RPM_STATE_NUM];
 };
 
 struct rpm_smd_clk_desc {
@@ -219,32 +222,47 @@ static int clk_smd_rpm_handoff(const struct clk_smd_rpm *r)
 				  sizeof(req));
 }
 
-static int clk_smd_rpm_set_rate_active(struct clk_smd_rpm *r,
-				       unsigned long rate)
+/*
+ * A clock and its peer are one resource of the RPM, and whatever one of them
+ * does is written for both sets. Leave out the set whose value the RPM already
+ * has, which is the sleep set for every change of an active only clock, and
+ * either set when the peer asks for more: each write is a request the RPM has
+ * to answer. Nothing is known of the value before the first write, the
+ * handover not being what any clock asked for.
+ */
+static int clk_smd_rpm_write_rate(struct clk_smd_rpm *r, int state,
+				  unsigned long rate)
 {
+	u32 khz = DIV_ROUND_UP(rate, 1000);
 	struct clk_smd_rpm_req req = {
 		.key = cpu_to_le32(r->rpm_key),
 		.nbytes = cpu_to_le32(sizeof(u32)),
-		.value = cpu_to_le32(DIV_ROUND_UP(rate, 1000)), /* to kHz */
+		.value = cpu_to_le32(khz),
 	};
+	int ret;
 
-	return qcom_rpm_smd_write(rpmcc_smd_rpm, QCOM_SMD_RPM_ACTIVE_STATE,
-				  r->rpm_res_type, r->rpm_clk_id, &req,
-				  sizeof(req));
+	if (r->sent_valid[state] && r->sent_khz[state] == khz)
+		return 0;
+
+	ret = qcom_rpm_smd_write(rpmcc_smd_rpm, state, r->rpm_res_type,
+				 r->rpm_clk_id, &req, sizeof(req));
+
+	r->sent_valid[state] = r->peer->sent_valid[state] = !ret;
+	r->sent_khz[state] = r->peer->sent_khz[state] = khz;
+
+	return ret;
+}
+
+static int clk_smd_rpm_set_rate_active(struct clk_smd_rpm *r,
+				       unsigned long rate)
+{
+	return clk_smd_rpm_write_rate(r, QCOM_SMD_RPM_ACTIVE_STATE, rate);
 }
 
 static int clk_smd_rpm_set_rate_sleep(struct clk_smd_rpm *r,
 				      unsigned long rate)
 {
-	struct clk_smd_rpm_req req = {
-		.key = cpu_to_le32(r->rpm_key),
-		.nbytes = cpu_to_le32(sizeof(u32)),
-		.value = cpu_to_le32(DIV_ROUND_UP(rate, 1000)), /* to kHz */
-	};
-
-	return qcom_rpm_smd_write(rpmcc_smd_rpm, QCOM_SMD_RPM_SLEEP_STATE,
-				  r->rpm_res_type, r->rpm_clk_id, &req,
-				  sizeof(req));
+	return clk_smd_rpm_write_rate(r, QCOM_SMD_RPM_SLEEP_STATE, rate);
 }
 
 static void to_active_sleep(struct clk_smd_rpm *r, unsigned long rate,
