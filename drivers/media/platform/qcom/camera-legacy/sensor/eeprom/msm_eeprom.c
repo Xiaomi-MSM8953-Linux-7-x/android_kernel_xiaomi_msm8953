@@ -1632,6 +1632,7 @@ static int msm_eeprom_platform_probe(struct platform_device *pdev)
     int rc = 0;
     int j = 0;
     uint32_t temp;
+    bool absent = false;
 
     struct msm_camera_cci_client *cci_client = NULL;
     struct msm_eeprom_ctrl_t *e_ctrl = NULL;
@@ -1813,6 +1814,7 @@ static int msm_eeprom_platform_probe(struct platform_device *pdev)
         rc = read_eeprom_memory(e_ctrl, &e_ctrl->cal_data);
         if (rc < 0) {
             pr_err("%s read_eeprom_memory failed\n", __func__);
+            absent = true;
             goto power_down;
         }
 
@@ -1947,6 +1949,18 @@ cciclient_free:
     kfree(e_ctrl->i2c_client.cci_client);
 ectrl_free:
     kfree(e_ctrl);
+    /*
+     * A module that does not answer is one that is not fitted: a camera has
+     * the EEPROMs of all the modules it may be built with. Stay bound to it
+     * with nothing registered, which is what a failed probe leaves as well:
+     * without a driver, it would keep the clock controller it is a consumer
+     * of from sync_state(), and with that every power domain of its that was
+     * on at boot from powering off.
+     */
+    if (absent) {
+        dev_info(&pdev->dev, "no answer, module not fitted\n");
+        return 0;
+    }
     return rc;
 }
 
