@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Copyright (c) 2020, The Linux Foundation. All rights reserved. */
 
+#include <linux/debugfs.h>
 #include <linux/device.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
@@ -13,6 +14,7 @@
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
+#include <linux/seq_file.h>
 #include <linux/types.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
@@ -31,7 +33,11 @@
 
 /* SRAM addresses */
 #define TEMP_THRESHOLD			0x454
+#define PROFILE_INTEGRITY		0x53c
 #define BATT_TEMP			0x550
+#define SOC_FULL			0x564
+#define BATT_SOC			0x56c
+#define SRAM_MONOTONIC_SOC		0x574
 #define BATT_VOLTAGE_CURRENT		0x5cc
 
 #define BATT_TEMP_JEITA_COLD		100
@@ -891,6 +897,46 @@ static int pmi8994_fg_notifier_call(struct notifier_block *nb, unsigned long val
 	return NOTIFY_OK;
 }
 
+/*
+ * What the capacity comes from: the monotonic SOC as the SOC peripheral and
+ * the SRAM have it, which is the SOC of the battery scaled by the SOC taken
+ * for full, the one the downstream driver writes when the charger is done.
+ */
+static int pmi8994_fg_soc_show(struct seq_file *s, void *unused)
+{
+	struct pmi8994_fg_chip *chip = s->private;
+	u8 msoc[2], smsoc[2], bsoc[3], full[3], integrity;
+	int ret;
+
+	guard(mutex)(&chip->lock);
+
+	ret = pmi8994_fg_read(chip, msoc, BATT_MONOTONIC_SOC, 2);
+	if (!ret)
+		ret = pmi8994_fg_sram_read(chip, smsoc, SRAM_MONOTONIC_SOC, 2, 2);
+	if (!ret)
+		ret = pmi8994_fg_sram_read(chip, bsoc, BATT_SOC, 3, 1);
+	if (!ret)
+		ret = pmi8994_fg_sram_read(chip, full, SOC_FULL, 3, 3);
+	if (!ret)
+		ret = pmi8994_fg_sram_read(chip, &integrity, PROFILE_INTEGRITY, 1, 0);
+	if (ret)
+		return ret;
+
+	seq_printf(s, "monotonic_soc: %02x %02x\n", msoc[0], msoc[1]);
+	seq_printf(s, "sram_monotonic_soc: %02x%02x\n", smsoc[1], smsoc[0]);
+	seq_printf(s, "battery_soc: %02x%02x%02x\n", bsoc[2], bsoc[1], bsoc[0]);
+	seq_printf(s, "soc_full: %02x%02x%02x\n", full[2], full[1], full[0]);
+	seq_printf(s, "profile_integrity: %02x\n", integrity);
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(pmi8994_fg_soc);
+
+static void pmi8994_fg_debugfs_remove(void *data)
+{
+	debugfs_remove_recursive(data);
+}
+
 static const struct pmi8994_fg_sram_regs sram_regs_rev1 = {
 	.cfg = 0x440,
 	.ctl = 0x441,
@@ -928,6 +974,7 @@ static int pmi8994_fg_probe(struct platform_device *pdev)
 {
 	struct power_supply_config supply_config = {};
 	struct pmi8994_fg_chip *chip;
+	struct dentry *debugfs;
 	const struct pmi8994_fg_data *data;
 	const __be32 *prop_addr;
 	int irq;
@@ -1107,7 +1154,11 @@ static int pmi8994_fg_probe(struct platform_device *pdev)
 		}
 	}
 
-	return 0;
+	debugfs = debugfs_create_dir("pmi8994_fg", NULL);
+	debugfs_create_file("soc", 0400, debugfs, chip, &pmi8994_fg_soc_fops);
+
+	return devm_add_action_or_reset(chip->dev, pmi8994_fg_debugfs_remove,
+					debugfs);
 }
 
 static int pmi8994_fg_suspend(struct device *dev)
