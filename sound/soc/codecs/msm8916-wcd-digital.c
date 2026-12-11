@@ -1231,11 +1231,13 @@ static int msm8916_wcd_digital_runtime_suspend(struct device *dev)
 	struct msm8916_wcd_digital_priv *priv = dev_get_drvdata(dev);
 
 	/*
-	 * The registers can only be accessed with the clocks on. They keep
-	 * their values without them, so what is written from here on only
-	 * has to be kept in the cache until the clocks are back.
+	 * The registers can only be accessed with the clocks on, so what is
+	 * written from here on is kept in the cache. They read back unchanged
+	 * once the clocks return, but the codec stays mute until they are
+	 * written again, so have all of them written on resume.
 	 */
 	regcache_cache_only(priv->regmap, true);
+	regcache_mark_dirty(priv->regmap);
 
 	clk_disable_unprepare(priv->mclk);
 	clk_disable_unprepare(priv->ahbclk);
@@ -1262,7 +1264,7 @@ static int msm8916_wcd_digital_runtime_resume(struct device *dev)
 
 	regcache_cache_only(priv->regmap, false);
 
-	/* Does nothing unless a register was written with the clocks off */
+	/* Writes every register, see the runtime suspend */
 	ret = regcache_sync(priv->regmap);
 	if (ret < 0) {
 		dev_err(dev, "failed to sync the registers %d\n", ret);
