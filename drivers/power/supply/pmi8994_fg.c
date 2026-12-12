@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Copyright (c) 2020, The Linux Foundation. All rights reserved. */
 
+#include <linux/completion.h>
 #include <linux/debugfs.h>
+#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/of_device.h>
 #include <linux/of_irq.h>
@@ -16,29 +19,54 @@
 #include <linux/regmap.h>
 #include <linux/seq_file.h>
 #include <linux/types.h>
+#include <linux/unaligned.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
 
 /* SOC */
 #define BATT_MONOTONIC_SOC		0x009
+#define SOC_INT_RT_STS			0x010
+#define SOC_BOOT_MOD			0x050
+#define SOC_RESTART			0x051
+
+/* BATT */
+#define BATT_INT_RT_STS			0x110
 
 /* MEMIF */
 #define MEM_INTF_STS			0x410
 #define MEM_INTF_IMA_CFG		0x452
+#define MEM_INTF_IMA_OPR_STS		0x454
 #define MEM_INTF_IMA_EXP_STS		0x455
 #define MEM_INTF_IMA_HW_STS		0x456
+#define MEM_INTF_FG_BEAT_COUNT		0x457
 #define MEM_INTF_IMA_ERR_STS		0x45f
+#define MEM_INTF_IMA_BYTE_EN		0x460
 #define MEM_IF_DMA_STS			0x470
 #define MEM_IF_DMA_CTL			0x471
 
 /* SRAM addresses */
+#define CUTOFF_VOLTAGE			0x40c
+#define SYS_TERM_CURRENT_OFFSET		2
+#define THERMAL_COEFF			0x444
+#define THERMAL_COEFF_OFFSET		2
 #define TEMP_THRESHOLD			0x454
+#define RESUME_SOC			0x45c
+#define RESUME_SOC_OFFSET		1
+#define BATT_PROFILE			0x4c0
+#define CC_CV_SETPOINT			0x4f8
+#define CHG_TERM_CURRENT_OFFSET		2
 #define PROFILE_INTEGRITY		0x53c
+#define CPRED_VOLTAGE			0x540
 #define BATT_TEMP			0x550
 #define SOC_FULL			0x564
 #define BATT_SOC			0x56c
 #define SRAM_MONOTONIC_SOC		0x574
+#define BATT_ID				0x594
 #define BATT_VOLTAGE_CURRENT		0x5cc
+
+#define BATT_PROFILE_LEN		128
+#define BATT_PROFILE_COMPARE_LEN	32
+#define THERMAL_COEFF_LEN		6
 
 #define BATT_TEMP_JEITA_COLD		100
 #define BATT_TEMP_JEITA_COOL		50
@@ -49,9 +77,28 @@
 #define MEM_INTF_CTL_BURST		BIT(7)
 #define MEM_INTF_CTL_WR_EN		BIT(6)
 #define RIF_MEM_ACCESS_REQ		BIT(7)
+#define MEM_INTF_LOW_LATENCY		BIT(6)
+#define IACS_SLCT			BIT(5)
+#define IMA_REQ_ACCESS			(IACS_SLCT | RIF_MEM_ACCESS_REQ)
+#define IMA_IACS_RDY			BIT(1)
+#define BEAT_COUNT_MASK			GENMASK(3, 0)
+
+#define SOC_FIRST_EST_DONE		BIT(5)
+#define SOC_EMPTY			BIT(3)
+#define NO_OTP_PROF_RELOAD		BIT(6)
+#define REDO_FIRST_ESTIMATE		BIT(3)
+#define RESTART_GO			BIT(0)
+#define BATT_IDED			BIT(3)
+#define PROFILE_INTEGRITY_BIT		BIT(0)
 
 #define MEM_IF_TIMEOUT_MS		5000
 #define SRAM_ACCESS_RELEASE_DELAY_MS	100
+#define IMA_RETRIES			3
+#define PROFILE_LOAD_TIMEOUT_MS		5000
+/* longer than the cycle of the fuel gauge, which is 1.5 s */
+#define FG_SETTLE_MS			2000
+/* of the 16 bit voltages and currents of the SRAM, in nV and nA */
+#define SRAM_LSB_16B			152587
 
 struct pmi8994_fg_sram_regs {
 	const unsigned int cfg;
@@ -63,6 +110,15 @@ struct pmi8994_fg_sram_regs {
 
 struct pmi8994_fg_data {
 	const struct pmi8994_fg_sram_regs *sram_regs;
+	/* has the interleaved access to the SRAM, which does not wait */
+	bool ima;
+};
+
+enum pmi8994_fg_profile_state {
+	PROFILE_UNTOUCHED,
+	PROFILE_KEPT,
+	PROFILE_LOADED,
+	PROFILE_FAILED,
 };
 
 struct pmi8994_fg_chip {
@@ -83,6 +139,14 @@ struct pmi8994_fg_chip {
 	bool no_delayed_release;
 	struct workqueue_struct *sram_wq;
 	struct delayed_work sram_release_access_work;
+
+	/* The battery profile and what goes with it, see the profile work */
+	bool ima;
+	struct completion first_est_done;
+	struct delayed_work profile_work;
+	enum pmi8994_fg_profile_state profile_state;
+	const char *profile_name;
+	u32 batt_id_ohms;
 };
 
 /************************
@@ -405,6 +469,283 @@ out:
 	pmi8994_fg_sram_release_access(chip, false);
 
 	return ret;
+}
+
+/*************************
+ * INTERLEAVED SRAM ACCESS
+ * ***********************/
+
+static int pmi8994_fg_clear_ima(struct pmi8994_fg_chip *chip, bool check_hw_sts);
+
+/*
+ * The interleaved memory access (IMA) of the later revisions does not wait
+ * for the fuel gauge to hand the SRAM over at the end of its cycle. It is
+ * what the downstream driver uses for all of the SRAM where it is there, and
+ * it is used here for what that driver writes, in its sequence.
+ */
+
+/* Wait for the address or the data given last to be taken */
+static int pmi8994_fg_ima_wait_ready(struct pmi8994_fg_chip *chip)
+{
+	int tries = 250;
+	u8 sts = 0;
+	int ret;
+
+	usleep_range(30, 35);
+
+	while (tries--) {
+		ret = pmi8994_fg_read(chip, &sts, MEM_INTF_IMA_OPR_STS, 1);
+		if (ret)
+			break;
+
+		if (sts & IMA_IACS_RDY)
+			return 0;
+
+		usleep_range(5000, 7000);
+	}
+
+	dev_err(chip->dev, "IACS not ready, IMA_OPR_STS=%02x\n", sts);
+	pmi8994_fg_clear_ima(chip, false);
+
+	return -EBUSY;
+}
+
+static int pmi8994_fg_ima_begin(struct pmi8994_fg_chip *chip, u16 addr,
+				int offset, int len, bool write)
+{
+	u8 sram_addr[2];
+	int tries = 0;
+	u8 cfg;
+	int ret;
+
+	/* A conventional access has to be over, which is not at once */
+	cancel_delayed_work(&chip->sram_release_access_work);
+	pmi8994_fg_sram_release_access(chip, true);
+
+	while (1) {
+		ret = pmi8994_fg_read(chip, &cfg, chip->sram_regs->cfg, 1);
+		if (ret)
+			return ret;
+
+		if (!(cfg & RIF_MEM_ACCESS_REQ))
+			break;
+
+		if (++tries > 4)
+			return -ETIMEDOUT;
+
+		usleep_range(4000, 4100);
+	}
+
+	ret = pmi8994_fg_masked_write(chip, chip->sram_regs->cfg,
+				      IMA_REQ_ACCESS, IMA_REQ_ACCESS);
+	if (ret)
+		return ret;
+
+	ret = pmi8994_fg_sram_config_access(chip, write, offset + len > 4);
+	if (ret)
+		return ret;
+
+	ret = pmi8994_fg_ima_wait_ready(chip);
+	if (ret)
+		return ret;
+
+	put_unaligned_le16(addr, sram_addr);
+	ret = pmi8994_fg_write(chip, sram_addr, chip->sram_regs->addr, 2);
+	if (ret)
+		return ret;
+
+	return pmi8994_fg_ima_wait_ready(chip);
+}
+
+static void pmi8994_fg_ima_end(struct pmi8994_fg_chip *chip)
+{
+	int ret;
+
+	ret = pmi8994_fg_masked_write(chip, chip->sram_regs->cfg,
+				      IMA_REQ_ACCESS, 0);
+	if (ret)
+		dev_err(chip->dev, "Failed to end the IMA access: %d\n", ret);
+}
+
+static int __pmi8994_fg_ima_read(struct pmi8994_fg_chip *chip, u8 *val,
+				 int offset, int len)
+{
+	u8 ctl = 0;
+	int count;
+	int ret;
+
+	while (len > 0) {
+		count = min(len, 4 - offset);
+
+		ret = pmi8994_fg_read(chip, val, chip->sram_regs->rd0 + offset,
+				      count);
+		if (ret)
+			return ret;
+
+		val += count;
+		len -= count;
+		offset = 0;
+
+		ret = pmi8994_fg_ima_wait_ready(chip);
+		if (ret)
+			return ret;
+
+		ret = pmi8994_fg_clear_ima(chip, false);
+		if (ret)
+			return ret;
+
+		/* Less than a word is left: it is not read as a burst */
+		if (len && len < 4) {
+			ret = pmi8994_fg_write(chip, &ctl, chip->sram_regs->ctl, 1);
+			if (ret)
+				return ret;
+		}
+	}
+
+	return 0;
+}
+
+/**
+ * @brief pmi8994_fg_ima_read() - Read data from SRAM, interleaved
+ *
+ * @param chip Pointer to chip
+ * @param val Pointer to read values into
+ * @param addr Address of the word to read from
+ * @param len Number of bytes to read
+ * @param offset Offset of the first byte in its word
+ * @return int 0 on success, negative errno on error
+ */
+static int pmi8994_fg_ima_read(struct pmi8994_fg_chip *chip, u8 *val, u16 addr,
+			       int len, int offset)
+{
+	u8 beat[2];
+	int tries;
+	int ret;
+
+	for (tries = 0; tries < IMA_RETRIES; tries++) {
+		ret = pmi8994_fg_ima_begin(chip, addr, offset, len, false);
+		if (!ret)
+			ret = pmi8994_fg_read(chip, &beat[0],
+					      MEM_INTF_FG_BEAT_COUNT, 1);
+		if (!ret)
+			ret = __pmi8994_fg_ima_read(chip, val, offset, len);
+		if (!ret)
+			ret = pmi8994_fg_read(chip, &beat[1],
+					      MEM_INTF_FG_BEAT_COUNT, 1);
+
+		pmi8994_fg_ima_end(chip);
+
+		if (ret)
+			continue;
+
+		/* The fuel gauge did not write between the two: all of a piece */
+		if (!((beat[0] ^ beat[1]) & BEAT_COUNT_MASK))
+			return 0;
+
+		ret = -EAGAIN;
+	}
+
+	dev_err(chip->dev, "Failed to read %d bytes of SRAM at 0x%x: %d\n",
+		len, addr + offset, ret);
+
+	return ret;
+}
+
+static int __pmi8994_fg_ima_write(struct pmi8994_fg_chip *chip, const u8 *val,
+				  int offset, int len)
+{
+	u8 byte_en, dummy = 0;
+	int count;
+	int ret;
+
+	while (len > 0) {
+		count = min(len, 4 - offset);
+		byte_en = GENMASK(offset + count - 1, offset);
+
+		ret = pmi8994_fg_write(chip, &byte_en, MEM_INTF_IMA_BYTE_EN, 1);
+		if (ret)
+			return ret;
+
+		ret = pmi8994_fg_write(chip, (u8 *)val,
+				       chip->sram_regs->wr0 + offset, count);
+		if (ret)
+			return ret;
+
+		/*
+		 * The last byte of the word starts the write. One that is not
+		 * enabled does not get to the SRAM.
+		 */
+		if (!(byte_en & BIT(3))) {
+			ret = pmi8994_fg_write(chip, &dummy,
+					       chip->sram_regs->wr0 + 3, 1);
+			if (ret)
+				return ret;
+		}
+
+		ret = pmi8994_fg_ima_wait_ready(chip);
+		if (ret)
+			return ret;
+
+		ret = pmi8994_fg_clear_ima(chip, false);
+		if (ret)
+			return ret;
+
+		val += count;
+		len -= count;
+		offset = 0;
+	}
+
+	return 0;
+}
+
+/**
+ * @brief pmi8994_fg_ima_write() - Write data to SRAM, interleaved
+ *
+ * @param chip Pointer to chip
+ * @param val Pointer to write values from
+ * @param addr Address of the word to write to
+ * @param len Number of bytes to write
+ * @param offset Offset of the first byte in its word
+ * @return int 0 on success, negative errno on error
+ */
+static int pmi8994_fg_ima_write(struct pmi8994_fg_chip *chip, const u8 *val,
+				u16 addr, int len, int offset)
+{
+	int tries;
+	int ret;
+
+	for (tries = 0; tries < IMA_RETRIES; tries++) {
+		ret = pmi8994_fg_ima_begin(chip, addr, offset, len, true);
+		if (!ret)
+			ret = __pmi8994_fg_ima_write(chip, val, offset, len);
+
+		pmi8994_fg_ima_end(chip);
+
+		if (!ret)
+			return 0;
+	}
+
+	dev_err(chip->dev, "Failed to write %d bytes of SRAM at 0x%x: %d\n",
+		len, addr + offset, ret);
+
+	return ret;
+}
+
+/* Change bits of one byte of SRAM: the word it is in is written whole */
+static int pmi8994_fg_ima_masked_write(struct pmi8994_fg_chip *chip, u16 addr,
+				       int offset, u8 mask, u8 val)
+{
+	u8 word[4];
+	int ret;
+
+	ret = pmi8994_fg_ima_read(chip, word, addr, 4, 0);
+	if (ret)
+		return ret;
+
+	word[offset] &= ~mask;
+	word[offset] |= val & mask;
+
+	return pmi8994_fg_ima_write(chip, word, addr, 4, 0);
 }
 
 /*************************
@@ -897,6 +1238,525 @@ static int pmi8994_fg_notifier_call(struct notifier_block *nb, unsigned long val
 	return NOTIFY_OK;
 }
 
+/************************
+ * BATTERY PROFILE
+ * **********************/
+
+/*
+ * The fuel gauge comes up with the battery profile of its OTP, which is not
+ * that of the battery of any board: the SOC is off, and so is the end of
+ * charging where the charger takes it from the fuel gauge, as the threshold
+ * of the constant voltage phase and the termination current are part of the
+ * profile. The downstream driver writes the profile of the battery it finds
+ * into the SRAM, restarts the fuel gauge for a first estimate of the SOC with
+ * it, and writes the settings of the board. This is its sequence
+ * (fg_hw_init(), fg_batt_profile_init() and fg_do_restart() of qpnp-fg), for
+ * the revisions with the interleaved access.
+ *
+ * The SRAM keeps all of it for as long as the fuel gauge is not reset: a
+ * profile that is there, marked whole and the one of the battery is left
+ * alone, and so is the SOC that the fuel gauge worked out with it.
+ */
+
+/* A voltage in uV or a current in uA as the 16 bits the SRAM has */
+static void pmi8994_fg_to_sram16(int val, u8 *buf)
+{
+	put_unaligned_le16(div_s64((s64)val * 1000, SRAM_LSB_16B), buf);
+}
+
+static int pmi8994_fg_sram16_to_uv(const u8 *buf)
+{
+	return div_u64((u64)get_unaligned_le16(buf) * SRAM_LSB_16B, 1000);
+}
+
+static int pmi8994_fg_sram16_to_ua(const u8 *buf)
+{
+	return div_s64((s64)(s16)get_unaligned_le16(buf) * SRAM_LSB_16B, 1000);
+}
+
+/*
+ * What does not depend on the profile, and what the first estimate is made
+ * with: the voltage of an empty battery and the charging current of a full
+ * one, between which the SOC is spread, the coefficients of the thermistor
+ * of the battery and the SOC below which the charger is told to resume.
+ */
+static int pmi8994_fg_write_system_settings(struct pmi8994_fg_chip *chip,
+					    struct power_supply_battery_info *info)
+{
+	u8 coeff[THERMAL_COEFF_LEN];
+	u8 old[4], new[4];
+	u32 val;
+	int ret;
+
+	guard(mutex)(&chip->lock);
+
+	ret = pmi8994_fg_ima_read(chip, old, CUTOFF_VOLTAGE, 4, 0);
+	if (ret)
+		return ret;
+
+	memcpy(new, old, sizeof(new));
+
+	if (info->voltage_min_design_uv > 0)
+		pmi8994_fg_to_sram16(info->voltage_min_design_uv, new);
+
+	/* Currents into the battery are negative */
+	if (!device_property_read_u32(chip->dev,
+				      "qcom,sys-term-current-microamp", &val))
+		pmi8994_fg_to_sram16(-(int)val, new + SYS_TERM_CURRENT_OFFSET);
+
+	if (memcmp(old, new, sizeof(new))) {
+		ret = pmi8994_fg_ima_write(chip, new, CUTOFF_VOLTAGE, 4, 0);
+		if (ret)
+			return ret;
+
+		dev_info(chip->dev,
+			 "Cutoff voltage %d -> %d uV, full at %d -> %d uA\n",
+			 pmi8994_fg_sram16_to_uv(old),
+			 pmi8994_fg_sram16_to_uv(new),
+			 -pmi8994_fg_sram16_to_ua(old + SYS_TERM_CURRENT_OFFSET),
+			 -pmi8994_fg_sram16_to_ua(new + SYS_TERM_CURRENT_OFFSET));
+	}
+
+	if (!device_property_read_u8_array(chip->dev, "qcom,thermal-coefficients",
+					   coeff, sizeof(coeff))) {
+		ret = pmi8994_fg_ima_write(chip, coeff, THERMAL_COEFF,
+					   sizeof(coeff), THERMAL_COEFF_OFFSET);
+		if (ret)
+			return ret;
+	}
+
+	if (!device_property_read_u32(chip->dev, "qcom,resume-soc-raw", &val) &&
+	    val > 0 && val < 0xff) {
+		ret = pmi8994_fg_ima_masked_write(chip, RESUME_SOC,
+						  RESUME_SOC_OFFSET, 0xff, val);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
+/*
+ * What the charger ends charging on where the fuel gauge is its source of
+ * the termination current: a charging current below the termination current
+ * with the battery above the threshold of the constant voltage phase. Both
+ * are in the word of the profile that this overwrites, and neither is a
+ * limit of the charger: the float voltage and the currents stay its own.
+ */
+static int pmi8994_fg_write_charge_settings(struct pmi8994_fg_chip *chip,
+					    struct power_supply_battery_info *info)
+{
+	u8 old[4], new[4];
+	u32 val;
+	int ret;
+
+	guard(mutex)(&chip->lock);
+
+	ret = pmi8994_fg_ima_read(chip, old, CC_CV_SETPOINT, 4, 0);
+	if (ret)
+		return ret;
+
+	memcpy(new, old, sizeof(new));
+
+	if (!device_property_read_u32(chip->dev,
+				      "qcom,cc-cv-threshold-microvolt", &val)) {
+		/* Never above what the charger is to charge the battery to */
+		if (info->voltage_max_design_uv <= 0 ||
+		    val > info->voltage_max_design_uv)
+			dev_err(chip->dev,
+				"CC-CV threshold of %u uV not below the battery maximum\n",
+				val);
+		else
+			put_unaligned_le16(DIV_ROUND_CLOSEST_ULL((u64)val * 32768,
+								 5000000), new);
+	}
+
+	if (info->charge_term_current_ua > 0)
+		pmi8994_fg_to_sram16(-info->charge_term_current_ua,
+				     new + CHG_TERM_CURRENT_OFFSET);
+
+	if (!memcmp(old, new, sizeof(new)))
+		return 0;
+
+	ret = pmi8994_fg_ima_write(chip, new, CC_CV_SETPOINT, 4, 0);
+	if (ret)
+		return ret;
+
+	dev_info(chip->dev,
+		 "CC-CV threshold %d -> %d uV, charge termination %d -> %d uA\n",
+		 pmi8994_fg_sram16_to_uv(old), pmi8994_fg_sram16_to_uv(new),
+		 -pmi8994_fg_sram16_to_ua(old + CHG_TERM_CURRENT_OFFSET),
+		 -pmi8994_fg_sram16_to_ua(new + CHG_TERM_CURRENT_OFFSET));
+
+	return 0;
+}
+
+/* The resistor of the battery pack that tells the packs of a board apart */
+static int pmi8994_fg_get_batt_id(struct pmi8994_fg_chip *chip, u32 *ohms)
+{
+	static const u8 bias_ua[] = { 0, 5, 15, 150 };
+	int tries = PROFILE_LOAD_TIMEOUT_MS / 100;
+	u8 word[4], sts;
+	int ret;
+
+	while (1) {
+		ret = pmi8994_fg_read(chip, &sts, BATT_INT_RT_STS, 1);
+		if (ret)
+			return ret;
+
+		if (sts & BATT_IDED)
+			break;
+
+		if (!tries--)
+			return -ETIMEDOUT;
+
+		msleep(100);
+	}
+
+	scoped_guard(mutex, &chip->lock)
+		ret = pmi8994_fg_ima_read(chip, word, BATT_ID, 4, 0);
+	if (ret)
+		return ret;
+
+	/* The voltage over it in steps of 9.8 mV, and the current it took */
+	if (!bias_ua[word[3] & 0x3])
+		return -ENODATA;
+
+	*ohms = word[1] * 9800 / bias_ua[word[3] & 0x3];
+
+	return 0;
+}
+
+/* The profile with the resistor closest to that of the battery, within range */
+static struct device_node *pmi8994_fg_find_profile(struct pmi8994_fg_chip *chip,
+						   u32 id_ohms)
+{
+	struct device_node *best = NULL;
+	u32 ohms, delta, best_delta = 0;
+	u32 range_pct = 0;
+
+	device_property_read_u32(chip->dev, "qcom,battery-id-range-percent",
+				 &range_pct);
+
+	for_each_available_child_of_node_scoped(chip->dev->of_node, node) {
+		if (of_property_read_u32(node, "qcom,battery-id-ohms", &ohms))
+			continue;
+
+		delta = abs_diff(ohms, id_ohms);
+		if (delta > mult_frac(ohms, range_pct, 100))
+			continue;
+
+		if (best && delta >= best_delta)
+			continue;
+
+		of_node_put(best);
+		best = of_node_get(node);
+		best_delta = delta;
+	}
+
+	return best;
+}
+
+static bool pmi8994_fg_first_est_done(struct pmi8994_fg_chip *chip)
+{
+	u8 sts;
+
+	return !pmi8994_fg_read(chip, &sts, SOC_INT_RT_STS, 1) &&
+	       (sts & SOC_FIRST_EST_DONE);
+}
+
+/*
+ * Write the profile, and have the fuel gauge start over with it: it takes
+ * the voltage of the battery for its open circuit voltage and the SOC from
+ * that, which is why the charger is to leave the battery alone meanwhile.
+ * Nothing else gets to the fuel gauge until it is done, which takes seconds:
+ * what it has of the battery meanwhile is of no use.
+ */
+static int pmi8994_fg_load_profile(struct pmi8994_fg_chip *chip,
+				   const u8 *profile)
+{
+	const u8 restart = REDO_FIRST_ESTIMATE | RESTART_GO;
+	u8 buf[BATT_PROFILE_COMPARE_LEN];
+	int tries = PROFILE_LOAD_TIMEOUT_MS / 100;
+	int ret, err;
+	u8 val;
+
+	guard(mutex)(&chip->lock);
+
+	ret = pmi8994_fg_masked_write(chip, SOC_BOOT_MOD, NO_OTP_PROF_RELOAD, 0);
+	if (!ret)
+		ret = pmi8994_fg_masked_write(chip, SOC_RESTART, restart, 0);
+	if (ret)
+		return ret;
+
+	/* One access with a low latency, for a cycle to pass */
+	ret = pmi8994_fg_masked_write(chip, chip->sram_regs->cfg,
+				      MEM_INTF_LOW_LATENCY, MEM_INTF_LOW_LATENCY);
+	if (ret)
+		return ret;
+
+	ret = pmi8994_fg_ima_read(chip, &val, PROFILE_INTEGRITY, 1, 0);
+	err = pmi8994_fg_masked_write(chip, chip->sram_regs->cfg,
+				      MEM_INTF_LOW_LATENCY, 0);
+	if (ret || err)
+		return ret ?: err;
+
+	ret = pmi8994_fg_ima_write(chip, profile, BATT_PROFILE,
+				   BATT_PROFILE_LEN, 0);
+	if (ret)
+		return ret;
+
+	/* Not marked whole unless it is there: the next boot tries again */
+	ret = pmi8994_fg_ima_read(chip, buf, BATT_PROFILE, sizeof(buf), 0);
+	if (ret)
+		return ret;
+
+	if (memcmp(buf, profile, sizeof(buf))) {
+		dev_err(chip->dev, "The battery profile is not in the SRAM\n");
+		return -EIO;
+	}
+
+	ret = pmi8994_fg_ima_masked_write(chip, PROFILE_INTEGRITY, 0,
+					  PROFILE_INTEGRITY_BIT,
+					  PROFILE_INTEGRITY_BIT);
+	if (ret)
+		return ret;
+
+	/* A first estimate that is under way has to be over */
+	while (!pmi8994_fg_first_est_done(chip) && tries--)
+		msleep(100);
+
+	reinit_completion(&chip->first_est_done);
+
+	/* The restart is to keep the profile of the SRAM, not load the OTP one */
+	ret = pmi8994_fg_masked_write(chip, SOC_BOOT_MOD, NO_OTP_PROF_RELOAD,
+				      NO_OTP_PROF_RELOAD);
+	if (!ret)
+		ret = pmi8994_fg_masked_write(chip, SOC_RESTART, restart, restart);
+	if (!ret && !wait_for_completion_timeout(&chip->first_est_done,
+				msecs_to_jiffies(PROFILE_LOAD_TIMEOUT_MS)))
+		ret = -ETIMEDOUT;
+	if (!ret && !pmi8994_fg_first_est_done(chip))
+		ret = -EIO;
+
+	/* Whatever came of it, the fuel gauge is not to restart over and over */
+	err = pmi8994_fg_masked_write(chip, SOC_BOOT_MOD, NO_OTP_PROF_RELOAD, 0);
+	if (!ret)
+		ret = err;
+	err = pmi8994_fg_masked_write(chip, SOC_RESTART, restart, 0);
+	if (!ret)
+		ret = err;
+
+	return ret;
+}
+
+static int pmi8994_fg_inhibit_charging(struct pmi8994_fg_chip *chip, bool inhibit)
+{
+	union power_supply_propval val = {
+		.intval = inhibit ? POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE :
+				    POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO,
+	};
+
+	if (!chip->chg_psy)
+		return 0;
+
+	return power_supply_set_property(chip->chg_psy,
+					 POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR, &val);
+}
+
+static void pmi8994_fg_profile_worker(struct work_struct *work)
+{
+	struct pmi8994_fg_chip *chip = container_of(work, struct pmi8994_fg_chip,
+						    profile_work.work);
+	struct device_node *node __free(device_node) = NULL;
+	struct power_supply_battery_info *info;
+	u8 profile[BATT_PROFILE_LEN], sram[BATT_PROFILE_COMPARE_LEN];
+	u8 integrity, soc_sts, vbat[2], vpred[2], cccv[4];
+	u32 est_diff_uv = 30000;
+	bool same, in_range;
+	int ret;
+
+	ret = power_supply_get_battery_info(chip->batt_psy, &info);
+	if (ret) {
+		dev_err(chip->dev, "Failed to get battery info: %d\n", ret);
+		return;
+	}
+
+	ret = pmi8994_fg_write_system_settings(chip, info);
+	if (ret) {
+		dev_err(chip->dev, "Failed to write the settings: %d\n", ret);
+		goto out;
+	}
+
+	ret = pmi8994_fg_get_batt_id(chip, &chip->batt_id_ohms);
+	if (ret) {
+		dev_err(chip->dev, "Failed to identify the battery: %d\n", ret);
+		goto out;
+	}
+
+	node = pmi8994_fg_find_profile(chip, chip->batt_id_ohms);
+	if (!node) {
+		dev_warn(chip->dev, "No profile for a battery of %u ohms\n",
+			 chip->batt_id_ohms);
+		goto out;
+	}
+
+	ret = of_property_read_variable_u8_array(node, "qcom,battery-profile",
+						 profile, sizeof(profile),
+						 sizeof(profile));
+	if (ret < 0) {
+		dev_err(chip->dev, "%pOFn: no profile of %zu bytes: %d\n", node,
+			sizeof(profile), ret);
+		goto out;
+	}
+
+	device_property_read_u32(chip->dev, "qcom,vbat-estimate-diff-microvolt",
+				 &est_diff_uv);
+
+	/*
+	 * No charging for a cycle of the fuel gauge, for the voltage to be
+	 * that of the battery, and none until the fuel gauge is set up.
+	 */
+	ret = pmi8994_fg_inhibit_charging(chip, true);
+	if (ret) {
+		dev_err(chip->dev, "Failed to hold charging off: %d\n", ret);
+		goto out;
+	}
+
+	msleep(FG_SETTLE_MS);
+
+	scoped_guard(mutex, &chip->lock) {
+		ret = pmi8994_fg_ima_read(chip, &integrity, PROFILE_INTEGRITY, 1, 0);
+		if (!ret)
+			ret = pmi8994_fg_ima_read(chip, sram, BATT_PROFILE,
+						  sizeof(sram), 0);
+		if (!ret)
+			ret = pmi8994_fg_ima_read(chip, vpred, CPRED_VOLTAGE, 2, 0);
+		if (!ret)
+			ret = pmi8994_fg_ima_read(chip, vbat,
+						  BATT_VOLTAGE_CURRENT, 2, 1);
+		if (!ret)
+			ret = pmi8994_fg_ima_read(chip, cccv, CC_CV_SETPOINT, 4, 0);
+		if (!ret)
+			ret = pmi8994_fg_read(chip, &soc_sts, SOC_INT_RT_STS, 1);
+	}
+	if (ret)
+		goto charge;
+
+	/*
+	 * The profile that is there is kept if it is this one, and the SOC
+	 * with it unless the fuel gauge lost track: the battery empty, or
+	 * its voltage far from the one that the fuel gauge expects of it.
+	 */
+	same = !memcmp(sram, profile, sizeof(sram));
+	in_range = abs_diff(pmi8994_fg_sram16_to_uv(vbat),
+			    pmi8994_fg_sram16_to_uv(vpred)) < est_diff_uv;
+
+	if ((integrity & PROFILE_INTEGRITY_BIT) && same && in_range &&
+	    !(soc_sts & SOC_EMPTY)) {
+		chip->profile_state = PROFILE_KEPT;
+	} else {
+		dev_info(chip->dev,
+			 "Loading the profile %pOFn: integrity %02x, %s, battery at %d uV for %d uV%s\n",
+			 node, integrity, same ? "same" : "differs",
+			 pmi8994_fg_sram16_to_uv(vbat),
+			 pmi8994_fg_sram16_to_uv(vpred),
+			 soc_sts & SOC_EMPTY ? ", empty" : "");
+		dev_info(chip->dev,
+			 "The one it replaces ends charging below %d uA above %d uV\n",
+			 -pmi8994_fg_sram16_to_ua(cccv + CHG_TERM_CURRENT_OFFSET),
+			 pmi8994_fg_sram16_to_uv(cccv));
+
+		ret = pmi8994_fg_load_profile(chip, profile);
+		if (ret) {
+			chip->profile_state = PROFILE_FAILED;
+			goto charge;
+		}
+
+		chip->profile_state = PROFILE_LOADED;
+	}
+
+	chip->profile_name = devm_kasprintf(chip->dev, GFP_KERNEL, "%pOFn", node);
+
+	ret = pmi8994_fg_write_charge_settings(chip, info);
+
+charge:
+	if (ret)
+		dev_err(chip->dev, "Failed to set the battery profile up: %d\n", ret);
+	else
+		dev_info(chip->dev, "Battery of %u ohms, profile %pOFn %s\n",
+			 chip->batt_id_ohms, node,
+			 chip->profile_state == PROFILE_KEPT ? "kept" : "loaded");
+
+	ret = pmi8994_fg_inhibit_charging(chip, false);
+	if (ret)
+		dev_err(chip->dev, "Failed to let charging go on: %d\n", ret);
+out:
+	power_supply_put_battery_info(chip->batt_psy, info);
+	power_supply_changed(chip->batt_psy);
+}
+
+static irqreturn_t pmi8994_fg_handle_first_est_done(int irq, void *data)
+{
+	struct pmi8994_fg_chip *chip = data;
+
+	complete(&chip->first_est_done);
+
+	return IRQ_HANDLED;
+}
+
+static int pmi8994_fg_profile_show(struct seq_file *s, void *unused)
+{
+	static const char * const states[] = {
+		[PROFILE_UNTOUCHED] = "untouched",
+		[PROFILE_KEPT] = "kept",
+		[PROFILE_LOADED] = "loaded",
+		[PROFILE_FAILED] = "failed",
+	};
+	struct pmi8994_fg_chip *chip = s->private;
+	u8 term[4], cccv[4], resume, integrity, coeff[THERMAL_COEFF_LEN];
+	u8 boot_mod, restart;
+	int ret;
+
+	guard(mutex)(&chip->lock);
+
+	ret = pmi8994_fg_ima_read(chip, term, CUTOFF_VOLTAGE, 4, 0);
+	if (!ret)
+		ret = pmi8994_fg_ima_read(chip, cccv, CC_CV_SETPOINT, 4, 0);
+	if (!ret)
+		ret = pmi8994_fg_ima_read(chip, &resume, RESUME_SOC, 1,
+					  RESUME_SOC_OFFSET);
+	if (!ret)
+		ret = pmi8994_fg_ima_read(chip, coeff, THERMAL_COEFF,
+					  sizeof(coeff), THERMAL_COEFF_OFFSET);
+	if (!ret)
+		ret = pmi8994_fg_ima_read(chip, &integrity, PROFILE_INTEGRITY, 1, 0);
+	if (!ret)
+		ret = pmi8994_fg_read(chip, &boot_mod, SOC_BOOT_MOD, 1);
+	if (!ret)
+		ret = pmi8994_fg_read(chip, &restart, SOC_RESTART, 1);
+	if (ret)
+		return ret;
+
+	seq_printf(s, "battery_id_ohms: %u\n", chip->batt_id_ohms);
+	seq_printf(s, "profile: %s (%s)\n", chip->profile_name ?: "none",
+		   states[chip->profile_state]);
+	seq_printf(s, "profile_integrity: %02x\n", integrity);
+	seq_printf(s, "cc_cv_threshold_uv: %d\n", pmi8994_fg_sram16_to_uv(cccv));
+	seq_printf(s, "chg_term_current_ua: %d\n",
+		   -pmi8994_fg_sram16_to_ua(cccv + CHG_TERM_CURRENT_OFFSET));
+	seq_printf(s, "sys_term_current_ua: %d\n",
+		   -pmi8994_fg_sram16_to_ua(term + SYS_TERM_CURRENT_OFFSET));
+	seq_printf(s, "cutoff_voltage_uv: %d\n", pmi8994_fg_sram16_to_uv(term));
+	seq_printf(s, "resume_soc_raw: %u\n", resume);
+	seq_printf(s, "thermal_coefficients: %*ph\n", (int)sizeof(coeff), coeff);
+	seq_printf(s, "boot_mod: %02x\n", boot_mod);
+	seq_printf(s, "restart: %02x\n", restart);
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(pmi8994_fg_profile);
+
 /*
  * What the capacity comes from: the monotonic SOC as the SOC peripheral and
  * the SRAM have it, which is the SOC of the battery scaled by the SOC taken
@@ -959,12 +1819,14 @@ static const struct pmi8994_fg_data pmi8994_data = {
 
 static const struct pmi8994_fg_data pmi8996_data = {
 	.sram_regs = &sram_regs_rev3,
+	.ima = true,
 };
 
 static void pmi8994_fg_cleanup(void *data)
 {
 	struct pmi8994_fg_chip *chip = data;
 
+	disable_delayed_work_sync(&chip->profile_work);
 	disable_delayed_work_sync(&chip->sram_release_access_work);
 	disable_delayed_work_sync(&chip->status_changed_work);
 	destroy_workqueue(chip->sram_wq);
@@ -991,7 +1853,10 @@ static int pmi8994_fg_probe(struct platform_device *pdev)
 	chip->dev = &pdev->dev;
 	chip->nb.notifier_call = pmi8994_fg_notifier_call;
 	chip->sram_regs = data->sram_regs;
+	chip->ima = data->ima;
 	mutex_init(&chip->lock);
+	init_completion(&chip->first_est_done);
+	INIT_DELAYED_WORK(&chip->profile_work, pmi8994_fg_profile_worker);
 	init_waitqueue_head(&chip->sram_waitq);
 	INIT_DELAYED_WORK(&chip->sram_release_access_work,
 			pmi8994_fg_sram_release_access_worker);
@@ -1156,9 +2021,41 @@ static int pmi8994_fg_probe(struct platform_device *pdev)
 
 	debugfs = debugfs_create_dir("pmi8994_fg", NULL);
 	debugfs_create_file("soc", 0400, debugfs, chip, &pmi8994_fg_soc_fops);
+	if (chip->ima)
+		debugfs_create_file("profile", 0400, debugfs, chip,
+				    &pmi8994_fg_profile_fops);
 
-	return devm_add_action_or_reset(chip->dev, pmi8994_fg_debugfs_remove,
-					debugfs);
+	ret = devm_add_action_or_reset(chip->dev, pmi8994_fg_debugfs_remove,
+				       debugfs);
+	if (ret)
+		return ret;
+
+	/*
+	 * The battery profile, where the board has any and the fuel gauge
+	 * can tell when it is done with its first estimate. Not from here:
+	 * it takes seconds.
+	 */
+	if (!chip->ima || !of_get_available_child_count(pdev->dev.of_node))
+		return 0;
+
+	irq = of_irq_get_byname(pdev->dev.of_node, "first-est-done");
+	if (irq < 0) {
+		dev_warn(chip->dev,
+			 "No first-est-done interrupt, battery profile not loaded\n");
+		return 0;
+	}
+
+	ret = devm_request_threaded_irq(chip->dev, irq, NULL,
+					pmi8994_fg_handle_first_est_done,
+					IRQF_ONESHOT, "first-est-done", chip);
+	if (ret < 0) {
+		dev_err(&pdev->dev, "Failed to request first-est-done IRQ: %d\n", ret);
+		return ret;
+	}
+
+	schedule_delayed_work(&chip->profile_work, 0);
+
+	return 0;
 }
 
 static int pmi8994_fg_suspend(struct device *dev)
