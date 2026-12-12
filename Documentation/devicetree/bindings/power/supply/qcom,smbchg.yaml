@@ -98,6 +98,24 @@ properties:
       - const: otst2
       - const: otst3
 
+  qcom,fastchg-current-comp-microamp:
+    enum: [250000, 700000, 900000, 1100000, 1200000, 1500000]
+    description:
+      Compensation of the fast charge current that the charger applies
+      while the fuel gauge reports the battery as cool or warm. The PMI8996
+      takes 250, 1100, 1200 and 1500 mA, the others 250, 700, 900 and
+      1200 mA. Left as the charger has it if absent.
+
+  qcom,float-voltage-comp:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    minimum: 0
+    maximum: 63
+    description:
+      Compensation of the float voltage that the charger applies while the
+      fuel gauge reports the battery as cool or warm, as the code of the
+      compensation register of the charger. Left as the charger has it if
+      absent.
+
   otg-vbus:
     type: object
 
