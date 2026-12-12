@@ -240,6 +240,15 @@
 	};
 };
 
+/*
+ * No 19.2 MHz level: the stock kernel only has it for the GPU to sleep
+ * at, 133.3 MHz the lowest it draws with. From there simple_ondemand
+ * takes frames of polling to bring the GPU up.
+ */
+&gpu_opp_table {
+	/delete-node/ opp-19200000;
+};
+
 &gpu_zap_shader {
 	firmware-name = "a506_zap.mdt";
 };
