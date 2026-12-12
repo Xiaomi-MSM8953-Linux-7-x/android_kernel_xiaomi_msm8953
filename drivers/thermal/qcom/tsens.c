@@ -1201,6 +1201,14 @@ static const struct of_device_id tsens_table[] = {
 		.compatible = "qcom,msm8974-tsens",
 		.data = &data_8974,
 	}, {
+		/*
+		 * The sensors go down with the system power collapse and the
+		 * MPM then sees their interrupt, with nothing to handle once
+		 * the system is back up: no wakeup.
+		 */
+		.compatible = "qcom,msm8953-tsens",
+		.data = &data_automotive_v2,
+	}, {
 		.compatible = "qcom,msm8976-tsens",
 		.data = &data_8976,
 	}, {
