@@ -611,6 +611,7 @@ static inline int pm_dyn_debug_messages_on(void)
 #else
 #define pm_print_times_enabled	(false)
 #define pm_debug_messages_on	(false)
+static inline bool pm_debug_messages_should_print(void) { return false; }
 
 #include <linux/printk.h>
 
