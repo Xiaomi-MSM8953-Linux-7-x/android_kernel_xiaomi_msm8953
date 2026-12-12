@@ -90,8 +90,14 @@
 #define CHG_COMP_SFT_BIT		BIT(3)
 #define BAT_TCC_REACHED_BIT		BIT(7)
 
+/* CHGR_FCC_CMP_CFG bits */
+#define FCC_COMP_MASK			GENMASK(1, 0)
+
 /* CHGR_FV_CFG bits */
 #define FV_MASK				GENMASK(5, 0)
+
+/* CHGR_FV_CMP bits */
+#define FV_COMP_MASK			GENMASK(5, 0)
 
 /* CHGR_TCC_CFG bits */
 #define CHG_ITERM_MASK			GENMASK(2, 0)
@@ -306,6 +312,8 @@ struct smbchg_data {
 	unsigned int iterm_table_len;
 	const int *ilim_table;
 	unsigned int ilim_table_len;
+	const int *fcc_comp_table;
+	unsigned int fcc_comp_table_len;
 
 	bool reset_otg_on_oc;
 	bool smbchg_lite;
@@ -372,6 +380,13 @@ static const int smbchg_iterm_table_pmi8994[] = {
 	600000
 };
 
+static const int smbchg_fcc_comp_table_pmi8994[] = {
+	250000,
+	700000,
+	900000,
+	1200000
+};
+
 static const int smbchg_ilim_table_pmi8994[] = {
 	300000,
 	400000,
@@ -418,6 +433,13 @@ static const int smbchg_iterm_table_pmi8996[] = {
 	500000
 };
 
+static const int smbchg_fcc_comp_table_pmi8996[] = {
+	250000,
+	1100000,
+	1200000,
+	1500000
+};
+
 static const int smbchg_ilim_table_pmi8996[] = {
 	300000,
 	400000,
@@ -458,6 +480,8 @@ static const struct smbchg_data smbchg_pmi8950_data = {
 	.iterm_table_len = ARRAY_SIZE(smbchg_iterm_table_pmi8994),
 	.ilim_table = smbchg_ilim_table_pmi8994,
 	.ilim_table_len = ARRAY_SIZE(smbchg_ilim_table_pmi8994),
+	.fcc_comp_table = smbchg_fcc_comp_table_pmi8994,
+	.fcc_comp_table_len = ARRAY_SIZE(smbchg_fcc_comp_table_pmi8994),
 
 	.reset_otg_on_oc = true,
 	.smbchg_lite = true
@@ -468,6 +492,8 @@ static const struct smbchg_data smbchg_pmi8994_data = {
 	.iterm_table_len = ARRAY_SIZE(smbchg_iterm_table_pmi8994),
 	.ilim_table = smbchg_ilim_table_pmi8994,
 	.ilim_table_len = ARRAY_SIZE(smbchg_ilim_table_pmi8994),
+	.fcc_comp_table = smbchg_fcc_comp_table_pmi8994,
+	.fcc_comp_table_len = ARRAY_SIZE(smbchg_fcc_comp_table_pmi8994),
 
 	.reset_otg_on_oc = true
 };
@@ -477,6 +503,8 @@ static const struct smbchg_data smbchg_pmi8996_data = {
 	.iterm_table_len = ARRAY_SIZE(smbchg_iterm_table_pmi8996),
 	.ilim_table = smbchg_ilim_table_pmi8996,
 	.ilim_table_len = ARRAY_SIZE(smbchg_ilim_table_pmi8996),
+	.fcc_comp_table = smbchg_fcc_comp_table_pmi8996,
+	.fcc_comp_table_len = ARRAY_SIZE(smbchg_fcc_comp_table_pmi8996),
 
 	.reset_otg_on_oc = true
 };

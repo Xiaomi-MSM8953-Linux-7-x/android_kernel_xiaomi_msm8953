@@ -659,6 +659,81 @@ static int smbchg_charging_set_ilim(struct smbchg_chip *chip, int current_ua)
 	return ilim;
 }
 
+static int smbchg_charging_set_comp(struct smbchg_chip *chip, u16 reg,
+				    u8 mask, u8 val, const char *what)
+{
+	unsigned int old;
+	int ret;
+
+	ret = regmap_read(chip->regmap, chip->base + reg, &old);
+	if (ret)
+		return ret;
+
+	if ((old & mask) == val)
+		return 0;
+
+	ret = qcom_pmic_sec_masked_write(chip->regmap, chip->base + reg, mask,
+					 val);
+	if (ret)
+		return ret;
+
+	dev_info(chip->dev, "%s compensation 0x%02x -> 0x%02x\n", what,
+		 old & mask, val);
+
+	return 0;
+}
+
+/*
+ * What the charger does by itself while the fuel gauge has the battery for
+ * cool or warm, between its soft and its hard temperature thresholds: it
+ * compensates the fast charge current and the float voltage by these. They
+ * are left as they are found where the board does not give them.
+ */
+static int smbchg_charging_set_temp_comp(struct smbchg_chip *chip)
+{
+	unsigned int i;
+	u32 val;
+	int ret;
+
+	if (!device_property_read_u32(chip->dev,
+				      "qcom,fastchg-current-comp-microamp",
+				      &val)) {
+		for (i = 0; i < chip->data->fcc_comp_table_len; i++)
+			if (chip->data->fcc_comp_table[i] == val)
+				break;
+
+		if (i == chip->data->fcc_comp_table_len) {
+			dev_err(chip->dev,
+				"No fast charge current compensation of %u uA\n",
+				val);
+			return -EINVAL;
+		}
+
+		ret = smbchg_charging_set_comp(chip, SMBCHG_CHGR_FCC_CMP_CFG,
+					       FCC_COMP_MASK, i,
+					       "Fast charge current");
+		if (ret)
+			return ret;
+	}
+
+	if (!device_property_read_u32(chip->dev, "qcom,float-voltage-comp",
+				      &val)) {
+		if (val > FV_COMP_MASK) {
+			dev_err(chip->dev,
+				"No float voltage compensation of %u\n", val);
+			return -EINVAL;
+		}
+
+		ret = smbchg_charging_set_comp(chip, SMBCHG_CHGR_FV_CMP,
+					       FV_COMP_MASK, val,
+					       "Float voltage");
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
 /**
  * @brief smbchg_batt_is_present() - Check for battery presence
  *
@@ -1855,6 +1930,15 @@ static int smbchg_init(struct smbchg_chip *chip)
 		chip, chip->batt_info->voltage_max_design_uv);
 	if (ret < 0) {
 		dev_err(chip->dev, "Failed to set float voltage: %pe\n",
+			ERR_PTR(ret));
+		return ret;
+	}
+
+	/* Set what the charger does to both with the battery cool or warm */
+	ret = smbchg_charging_set_temp_comp(chip);
+	if (ret) {
+		dev_err(chip->dev,
+			"Failed to set the temperature compensation: %pe\n",
 			ERR_PTR(ret));
 		return ret;
 	}
