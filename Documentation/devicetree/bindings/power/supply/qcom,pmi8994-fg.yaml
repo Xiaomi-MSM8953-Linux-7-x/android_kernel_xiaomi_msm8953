@@ -23,19 +23,84 @@ properties:
        phandle of battery characteristics node.
        The fuel gauge uses the following battery properties:
        - charge-full-design-microamp-hours
+       - charge-term-current-microamp
        - voltage-min-design-microvolt
        - voltage-max-design-microvolt
        See Documentation/devicetree/bindings/power/supply/battery.yaml
 
   interrupts:
+    minItems: 2
     items:
       - description: State of charge change interrupt
       - description: SRAM availability change interrupt
+      - description: First estimate of the state of charge done interrupt
 
   interrupt-names:
+    minItems: 2
     items:
       - const: soc-delta
       - const: mem-avail
+      - const: first-est-done
+
+  qcom,sys-term-current-microamp:
+    description:
+      Charging current below which the battery is taken for full.
+
+  qcom,cc-cv-threshold-microvolt:
+    description:
+      Battery voltage above which charging is taken to be in its constant
+      voltage phase, where a charging current below the termination current
+      of the battery ends it.
+
+  qcom,resume-soc-raw:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    minimum: 1
+    maximum: 254
+    description:
+      State of charge below which the charger is told to resume charging,
+      255 being full.
+
+  qcom,vbat-estimate-diff-microvolt:
+    default: 30000
+    description:
+      Difference between the voltage of the battery and the one the fuel
+      gauge predicts from which on the state of charge is estimated anew.
+
+  qcom,thermal-coefficients:
+    $ref: /schemas/types.yaml#/definitions/uint8-array
+    minItems: 6
+    maxItems: 6
+    description: Coefficients of the thermistor of the battery.
+
+  qcom,battery-id-range-percent:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    default: 0
+    description:
+      How far the ID resistor of the battery may be off that of a profile.
+
+patternProperties:
+  "^battery-profile(-[a-z0-9]+)?$":
+    type: object
+    additionalProperties: false
+    description:
+      Profile of one of the batteries the board comes with, which the fuel
+      gauge is loaded with if the ID resistor of the battery is this one.
+
+    properties:
+      qcom,battery-id-ohms:
+        description: ID resistor of the battery.
+
+      qcom,battery-profile:
+        $ref: /schemas/types.yaml#/definitions/uint8-array
+        minItems: 128
+        maxItems: 128
+        description:
+          The profile as the fuel gauge takes it, from the characterization
+          of the battery.
+
+    required:
+      - qcom,battery-id-ohms
+      - qcom,battery-profile
 
 required:
   - compatible
