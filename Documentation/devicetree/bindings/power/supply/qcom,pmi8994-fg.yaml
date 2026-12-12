@@ -26,6 +26,13 @@ properties:
        - charge-term-current-microamp
        - voltage-min-design-microvolt
        - voltage-max-design-microvolt
+       - alert-celsius
+       - operating-range-celsius
+       The fuel gauge reports the battery to the charger as cool below and
+       as warm above the alert range, and as cold below and as hot above
+       the operating range. Where the battery has none of them, it is cool
+       below 10 and warm above 40 degrees Celsius, cold below 5 and hot
+       above 45.
        See Documentation/devicetree/bindings/power/supply/battery.yaml
 
   interrupts:
