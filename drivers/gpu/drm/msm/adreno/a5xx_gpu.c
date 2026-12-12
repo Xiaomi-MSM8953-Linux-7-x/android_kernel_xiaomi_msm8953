@@ -774,9 +774,12 @@ static int a5xx_hw_init(struct msm_gpu *gpu)
 			0xFFFFFFFF);
 	}
 
-	/* Enable fault detection */
+	/*
+	 * Enable fault detection, after 0x3FFFF * 16 cycles as the vendor
+	 * driver sets it
+	 */
 	gpu_write(gpu, REG_A5XX_RBBM_INTERFACE_HANG_INT_CNTL,
-		(1 << 30) | 0xFFFF);
+		(1 << 30) | 0x3FFFF);
 
 	/* Turn on performance counters */
 	gpu_write(gpu, REG_A5XX_RBBM_PERFCTR_CNTL, 0x01);
