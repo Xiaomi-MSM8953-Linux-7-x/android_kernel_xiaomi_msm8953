@@ -334,10 +334,11 @@
 &pm8953_mpps {
 	status = "okay";
 
-	/* Sinks the 5 mA the pin resets to through the LEDs under the keys */
+	/* Sinks the current of the LEDs under the keys */
 	button_backlight_default: button-backlight-default-state {
 		pins = "mpp2";
 		function = "sink";
+		drive-strength = <10>;
 		output-low;
 	};
 };
