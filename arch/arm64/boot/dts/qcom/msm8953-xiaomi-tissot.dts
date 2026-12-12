@@ -196,6 +196,14 @@
 	constant-charge-current-max-microamp = <1000000>;
 	voltage-min-design-microvolt = <3400000>;
 	voltage-max-design-microvolt = <4380000>;
+
+	/*
+	 * As the vendor kernel has them: cool below 15 and warm above 45
+	 * degrees, cold below 0 and hot above 45, the latter being what
+	 * its fuel gauge driver takes where the board has none.
+	 */
+	alert-celsius = <15 45>;
+	operating-range-celsius = <0 45>;
 };
 
 &ft5406_ts {
@@ -350,6 +358,15 @@
 	qcom,wave-shape = <HAP_WAVE_SQUARE>;
 
 	status = "okay";
+};
+
+&pmi8950_smbcharger {
+	/*
+	 * What the charger does with the battery cool or warm, as the
+	 * vendor kernel has it.
+	 */
+	qcom,fastchg-current-comp-microamp = <900000>;
+	qcom,float-voltage-comp = <15>;
 };
 
 &pmi8950_wled {
