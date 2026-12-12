@@ -60,6 +60,9 @@
 #define PMIC_MPP_REG_AOUT_CTL			0x48
 #define PMIC_MPP_REG_AIN_CTL			0x4a
 #define PMIC_MPP_REG_SINK_CTL			0x4c
+#define PMIC_MPP_REG_SINK_CTL_MASK		0x7
+#define PMIC_MPP_SINK_MA_STEP			5
+#define PMIC_MPP_SINK_MA_MAX			40
 
 /* PMIC_MPP_REG_MODE_CTL */
 #define PMIC_MPP_REG_MODE_VALUE_MASK		0x1
@@ -455,6 +458,11 @@ static int pmic_mpp_config_set(struct pinctrl_dev *pctldev, unsigned int pin,
 			pad->dtest = arg;
 			break;
 		case PIN_CONFIG_DRIVE_STRENGTH:
+			/* The current a sink takes, 5 mA a step */
+			if (arg < PMIC_MPP_SINK_MA_STEP ||
+			    arg > PMIC_MPP_SINK_MA_MAX ||
+			    arg % PMIC_MPP_SINK_MA_STEP)
+				return -EINVAL;
 			pad->drive_strength = arg;
 			break;
 		case PMIC_MPP_CONF_AMUX_ROUTE:
@@ -502,7 +510,8 @@ static int pmic_mpp_config_set(struct pinctrl_dev *pctldev, unsigned int pin,
 	if (ret < 0)
 		return ret;
 
-	ret = pmic_mpp_write(state, pad, PMIC_MPP_REG_SINK_CTL, pad->drive_strength);
+	ret = pmic_mpp_write(state, pad, PMIC_MPP_REG_SINK_CTL,
+			     pad->drive_strength / PMIC_MPP_SINK_MA_STEP - 1);
 	if (ret < 0)
 		return ret;
 
@@ -769,7 +778,8 @@ static int pmic_mpp_populate(struct pmic_mpp_state *state,
 	if (val < 0)
 		return val;
 
-	pad->drive_strength = val;
+	pad->drive_strength = ((val & PMIC_MPP_REG_SINK_CTL_MASK) + 1) *
+			      PMIC_MPP_SINK_MA_STEP;
 
 	val = pmic_mpp_read(state, pad, PMIC_MPP_REG_AOUT_CTL);
 	if (val < 0)

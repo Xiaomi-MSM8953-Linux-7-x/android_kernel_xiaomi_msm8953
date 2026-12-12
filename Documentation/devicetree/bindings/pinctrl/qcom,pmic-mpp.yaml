@@ -131,6 +131,10 @@ $defs:
           configured in analog-pass-through mode.
         enum: [1, 2, 3, 4]
 
+      drive-strength:
+        description: The current a sink takes, in mA.
+        enum: [5, 10, 15, 20, 25, 30, 35, 40]
+
       qcom,dtest:
         $ref: /schemas/types.yaml#/definitions/uint32
         description:
