@@ -267,7 +267,15 @@ static int pmi8994_fg_sram_request_access(struct pmi8994_fg_chip *chip)
 	bool sram_accessible;
 	int ret;
 
-	cancel_delayed_work_sync(&chip->sram_release_access_work);
+	lockdep_assert_held(&chip->lock);
+
+	/*
+	 * Not synchronously: the release work takes the lock that is held
+	 * here, and waiting for one that is past its timer and after the
+	 * lock would never end. That one finds out by itself that it is not
+	 * wanted any more.
+	 */
+	cancel_delayed_work(&chip->sram_release_access_work);
 
 	sram_accessible = pmi8994_fg_sram_check_access(chip);
 
@@ -325,6 +333,15 @@ static void pmi8994_fg_sram_release_access_worker(struct work_struct *work)
 			struct pmi8994_fg_chip, sram_release_access_work.work);
 
 	guard(mutex)(&chip->lock);
+
+	/*
+	 * An access that got the lock first could not cancel this any more,
+	 * and queued the release again when it was done: leave the SRAM to
+	 * that one, which comes after the delay.
+	 */
+	if (delayed_work_pending(&chip->sram_release_access_work))
+		return;
+
 	pmi8994_fg_sram_release_access(chip, true);
 }
 
@@ -939,6 +956,9 @@ static int pmi8994_fg_set_temp_threshold(struct pmi8994_fg_chip *chip,
 	}
 
 	temp = val / 10 + 30;
+
+	/* From probe, with the battery registered and its properties read */
+	guard(mutex)(&chip->lock);
 
 	ret = pmi8994_fg_sram_write(chip, &temp, TEMP_THRESHOLD, 1, offset);
 	if (ret < 0) {
