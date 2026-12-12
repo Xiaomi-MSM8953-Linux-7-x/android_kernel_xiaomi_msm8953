@@ -1510,6 +1510,10 @@ static int smbchg_get_status(struct smbchg_chip *chip)
 	if (value & CHG_HOLD_OFF_BIT)
 		return POWER_SUPPLY_STATUS_NOT_CHARGING;
 
+	/* An input is there, and charging was turned off on request */
+	if (chip->charge_inhibited)
+		return POWER_SUPPLY_STATUS_NOT_CHARGING;
+
 	chg_type = smbchg_get_charge_type(chip);
 	switch (chg_type) {
 	case POWER_SUPPLY_CHARGE_TYPE_UNKNOWN:
@@ -1577,6 +1581,11 @@ static int smbchg_get_property(struct power_supply *psy,
 			return ret;
 		val->intval = ret;
 		break;
+	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+		val->intval = chip->charge_inhibited ?
+			POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE :
+			POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
+		break;
 	default:
 		dev_err(chip->dev, "Invalid property: %d\n", psp);
 		return -EINVAL;
@@ -1612,6 +1621,29 @@ static int smbchg_set_property(struct power_supply *psy,
 		if (ret > 0)
 			ret = 0;
 		break;
+	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+		/*
+		 * The inputs go on supplying the system: only the battery is
+		 * left alone, which is what the fuel gauge asks for while it
+		 * takes the open circuit voltage of the battery.
+		 */
+		switch (val->intval) {
+		case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
+		case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
+			break;
+		default:
+			return -EINVAL;
+		}
+
+		ret = smbchg_charging_enable(chip, val->intval ==
+					     POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO);
+		if (ret)
+			break;
+
+		chip->charge_inhibited = val->intval !=
+					 POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
+		power_supply_changed(chip->usb_psy);
+		break;
 	default:
 		dev_err(chip->dev, "Invalid property: %d\n", psp);
 		return -EINVAL;
@@ -1627,6 +1659,7 @@ static int smbchg_property_is_writeable(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_ONLINE:
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
 		return true;
 	default:
 		return false;
@@ -1645,7 +1678,8 @@ static enum power_supply_property smbchg_props[] = {
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 	POWER_SUPPLY_PROP_USB_TYPE,
-	POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT
+	POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT,
+	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
 };
 
 static enum power_supply_property smbchg_dc_props[] = {
@@ -1725,6 +1759,8 @@ static const struct power_supply_desc smbchg_usb_psy_desc = {
 		     BIT(POWER_SUPPLY_USB_TYPE_SDP) |
 		     BIT(POWER_SUPPLY_USB_TYPE_DCP) |
 		     BIT(POWER_SUPPLY_USB_TYPE_CDP),
+	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
+			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
 	.properties = smbchg_props,
 	.num_properties = ARRAY_SIZE(smbchg_props),
 	.get_property = smbchg_get_property,

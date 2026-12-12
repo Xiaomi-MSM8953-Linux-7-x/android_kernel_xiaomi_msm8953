@@ -265,6 +265,8 @@ struct smbchg_chip {
 	struct power_supply *usb_psy;
 	struct power_supply *dc_psy;
 	bool dc_yields_to_usb;
+	/* charging is off on request, the inputs are as they were */
+	bool charge_inhibited;
 
 	struct regulator_desc otg_rdesc;
 	struct regulator_dev *otg_reg;
