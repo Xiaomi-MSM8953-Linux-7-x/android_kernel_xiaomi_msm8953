@@ -68,10 +68,23 @@
 #define BATT_PROFILE_COMPARE_LEN	32
 #define THERMAL_COEFF_LEN		6
 
-#define BATT_TEMP_JEITA_COLD		100
-#define BATT_TEMP_JEITA_COOL		50
-#define BATT_TEMP_JEITA_WARM		400
-#define BATT_TEMP_JEITA_HOT		450
+/*
+ * The temperature thresholds, a byte each in this order in their word of the
+ * SRAM, in degrees Celsius above -30. The battery is cool below the soft cold
+ * one and warm above the soft hot one, cold and hot beyond the hard ones.
+ */
+enum pmi8994_fg_temp_threshold {
+	TEMP_SOFT_COLD,
+	TEMP_SOFT_HOT,
+	TEMP_HARD_COLD,
+	TEMP_HARD_HOT,
+	TEMP_THRESHOLD_COUNT,
+};
+
+#define TEMP_THRESHOLD_BASE		(-30)
+/* what the downstream driver takes for a temperature of a battery */
+#define TEMP_THRESHOLD_MIN		(-30)
+#define TEMP_THRESHOLD_MAX		97
 
 #define MEM_INTF_AVAIL			BIT(0)
 #define MEM_INTF_CTL_BURST		BIT(7)
@@ -895,17 +908,17 @@ static int pmi8994_fg_get_temp_threshold(struct pmi8994_fg_chip *chip,
 	int ret;
 
 	switch (psp) {
-	case POWER_SUPPLY_PROP_TEMP_MIN:
-		offset = 0;
-		break;
-	case POWER_SUPPLY_PROP_TEMP_MAX:
-		offset = 1;
-		break;
 	case POWER_SUPPLY_PROP_TEMP_ALERT_MIN:
-		offset = 2;
+		offset = TEMP_SOFT_COLD;
 		break;
 	case POWER_SUPPLY_PROP_TEMP_ALERT_MAX:
-		offset = 3;
+		offset = TEMP_SOFT_HOT;
+		break;
+	case POWER_SUPPLY_PROP_TEMP_MIN:
+		offset = TEMP_HARD_COLD;
+		break;
+	case POWER_SUPPLY_PROP_TEMP_MAX:
+		offset = TEMP_HARD_HOT;
 		break;
 	default:
 		return -EINVAL;
@@ -917,54 +930,84 @@ static int pmi8994_fg_get_temp_threshold(struct pmi8994_fg_chip *chip,
 		return ret;
 	}
 
-	*val = (temp - 30) * 10;
+	*val = (temp + TEMP_THRESHOLD_BASE) * 10;
 
 	return 0;
 }
 
-/**
- * @brief pmi8994_fg_set_temp_threshold() - Configure temperature thresholds
- *
- * @param chip Pointer to chip
- * @param psp Power supply property of temperature limit
- * @param val Pointer to get value from
- * @return int 0 on success, negative errno on error
+/*
+ * Write the temperature thresholds of the battery: those of the battery node
+ * where it has them, the alert range being the soft ones and the operating
+ * range the hard ones, and those of the downstream driver where it does not.
+ * The charger has the state of the battery from the fuel gauge, and acts on
+ * it by itself: it compensates the charging current and the float voltage
+ * while the battery is cool or warm, and holds charging off while it is cold
+ * or hot unless it is set up not to.
  */
-static int pmi8994_fg_set_temp_threshold(struct pmi8994_fg_chip *chip,
-					 enum power_supply_property psp,
-					 int val)
+static int pmi8994_fg_init_temp_thresholds(struct pmi8994_fg_chip *chip)
 {
-	u8 temp;
-	int offset;
-	int ret;
+	const struct power_supply_battery_info *info = chip->batt_psy->battery_info;
+	int temp[TEMP_THRESHOLD_COUNT] = {
+		[TEMP_SOFT_COLD] = 10,
+		[TEMP_SOFT_HOT] = 40,
+		[TEMP_HARD_COLD] = 5,
+		[TEMP_HARD_HOT] = 45,
+	};
+	u8 old[TEMP_THRESHOLD_COUNT], new[TEMP_THRESHOLD_COUNT];
+	int i, ret;
 
-	switch (psp) {
-	case POWER_SUPPLY_PROP_TEMP_MIN:
-		offset = 0;
-		break;
-	case POWER_SUPPLY_PROP_TEMP_MAX:
-		offset = 1;
-		break;
-	case POWER_SUPPLY_PROP_TEMP_ALERT_MIN:
-		offset = 2;
-		break;
-	case POWER_SUPPLY_PROP_TEMP_ALERT_MAX:
-		offset = 3;
-		break;
-	default:
+	if (info) {
+		if (info->temp_alert_min > INT_MIN)
+			temp[TEMP_SOFT_COLD] = info->temp_alert_min;
+		if (info->temp_alert_max < INT_MAX)
+			temp[TEMP_SOFT_HOT] = info->temp_alert_max;
+		if (info->temp_min > INT_MIN)
+			temp[TEMP_HARD_COLD] = info->temp_min;
+		if (info->temp_max < INT_MAX)
+			temp[TEMP_HARD_HOT] = info->temp_max;
+	}
+
+	if (temp[TEMP_HARD_COLD] < TEMP_THRESHOLD_MIN ||
+	    temp[TEMP_HARD_COLD] > temp[TEMP_SOFT_COLD] ||
+	    temp[TEMP_SOFT_COLD] >= temp[TEMP_SOFT_HOT] ||
+	    temp[TEMP_SOFT_HOT] > temp[TEMP_HARD_HOT] ||
+	    temp[TEMP_HARD_HOT] > TEMP_THRESHOLD_MAX) {
+		dev_err(chip->dev,
+			"Invalid temperature thresholds: cold %d, cool %d, warm %d, hot %d\n",
+			temp[TEMP_HARD_COLD], temp[TEMP_SOFT_COLD],
+			temp[TEMP_SOFT_HOT], temp[TEMP_HARD_HOT]);
 		return -EINVAL;
 	}
 
-	temp = val / 10 + 30;
+	for (i = 0; i < TEMP_THRESHOLD_COUNT; i++)
+		new[i] = temp[i] - TEMP_THRESHOLD_BASE;
 
-	/* From probe, with the battery registered and its properties read */
+	/* The battery is registered, and its properties read the SRAM too */
 	guard(mutex)(&chip->lock);
 
-	ret = pmi8994_fg_sram_write(chip, &temp, TEMP_THRESHOLD, 1, offset);
-	if (ret < 0) {
-		dev_err(chip->dev, "Failed to write JEITA property %d level: %d\n", psp, ret);
+	if (chip->ima)
+		ret = pmi8994_fg_ima_read(chip, old, TEMP_THRESHOLD,
+					  sizeof(old), 0);
+	else
+		ret = pmi8994_fg_sram_read(chip, old, TEMP_THRESHOLD,
+					   sizeof(old), 0);
+	if (ret)
 		return ret;
-	}
+
+	if (!memcmp(old, new, sizeof(new)))
+		return 0;
+
+	if (chip->ima)
+		ret = pmi8994_fg_ima_write(chip, new, TEMP_THRESHOLD,
+					   sizeof(new), 0);
+	else
+		ret = pmi8994_fg_sram_write(chip, new, TEMP_THRESHOLD,
+					    sizeof(new), 0);
+	if (ret)
+		return ret;
+
+	dev_info(chip->dev, "Temperature thresholds %*ph -> %*ph\n",
+		 (int)sizeof(old), old, (int)sizeof(new), new);
 
 	return 0;
 }
@@ -1977,40 +2020,10 @@ static int pmi8994_fg_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	/* Set default temperature thresholds */
-	ret = pmi8994_fg_set_temp_threshold(chip,
-					    POWER_SUPPLY_PROP_TEMP_MIN,
-					    BATT_TEMP_JEITA_COLD);
+	ret = pmi8994_fg_init_temp_thresholds(chip);
 	if (ret) {
 		dev_err(chip->dev,
-			"Failed to set cold threshold: %d\n", ret);
-		return ret;
-	}
-
-	ret = pmi8994_fg_set_temp_threshold(chip,
-					    POWER_SUPPLY_PROP_TEMP_MAX,
-					    BATT_TEMP_JEITA_WARM);
-	if (ret) {
-		dev_err(chip->dev,
-			"Failed to set warm threshold: %d\n", ret);
-		return ret;
-	}
-
-	ret = pmi8994_fg_set_temp_threshold(chip,
-					    POWER_SUPPLY_PROP_TEMP_ALERT_MIN,
-					    BATT_TEMP_JEITA_COOL);
-	if (ret) {
-		dev_err(chip->dev,
-			"Failed to set cool threshold: %d\n", ret);
-		return ret;
-	}
-
-	ret = pmi8994_fg_set_temp_threshold(chip,
-					    POWER_SUPPLY_PROP_TEMP_ALERT_MAX,
-					    BATT_TEMP_JEITA_HOT);
-	if (ret) {
-		dev_err(chip->dev,
-			"Failed to set hot threshold: %d\n", ret);
+			"Failed to set the temperature thresholds: %d\n", ret);
 		return ret;
 	}
 
