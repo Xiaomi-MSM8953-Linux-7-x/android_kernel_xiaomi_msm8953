@@ -77,6 +77,20 @@
 		};
 	};
 
+	leds {
+		compatible = "gpio-leds";
+
+		led-0 {
+			gpios = <&pm8953_mpps 2 GPIO_ACTIVE_HIGH>;
+			color = <LED_COLOR_ID_WHITE>;
+			default-state = "off";
+			function = LED_FUNCTION_KBD_BACKLIGHT;
+
+			pinctrl-names = "default";
+			pinctrl-0 = <&button_backlight_default>;
+		};
+	};
+
 	reserved-memory {
 		qseecom_mem: qseecom@84a00000 {
 			reg = <0x0 0x84a00000 0x0 0x1900000>;
@@ -314,6 +328,17 @@
 			0x64 0xa0 0x71 0x0c 0x28 0x00 0xff 0x36
 			0xf0 0x11 0x30 0x03 0x00 0x00 0x00 0x0c
 		>;
+	};
+};
+
+&pm8953_mpps {
+	status = "okay";
+
+	/* Sinks the 5 mA the pin resets to through the LEDs under the keys */
+	button_backlight_default: button-backlight-default-state {
+		pins = "mpp2";
+		function = "sink";
+		output-low;
 	};
 };
 
