@@ -1737,6 +1737,15 @@ static bool a5xx_progress(struct msm_gpu *gpu, struct msm_ringbuffer *ring)
 	u64 busy = gpu_read64(gpu, REG_A5XX_RBBM_PERFCTR_RBBM_0_LO);
 	bool progress;
 
+	/*
+	 * A submit of many dispatches takes seconds with none of them long
+	 * (165 of them in 4.4 s, an inference of Geekbench 7): the CP moving
+	 * is no sign of a shader that never ends. Only the periods the CP
+	 * stays where it was, with the GPU busy, count to the limit.
+	 */
+	if (memcmp(&cp_state, &ring->last_cp_state, sizeof(cp_state)))
+		ring->hangcheck_progress_retries = 0;
+
 	progress = memcmp(&cp_state, &ring->last_cp_state, sizeof(cp_state)) ||
 		   busy != a5xx_gpu->progress_busy;
 
