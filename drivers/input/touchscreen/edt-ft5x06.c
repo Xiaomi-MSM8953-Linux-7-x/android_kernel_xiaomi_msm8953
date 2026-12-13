@@ -160,6 +160,7 @@ struct edt_ft5x06_ts_data {
 
 	/* double tap to wake, on controllers with wake gestures */
 	bool wake_gesture;
+	bool shared_reset;
 	bool dt2w_enabled;
 	bool dt2w_active;
 
@@ -177,6 +178,8 @@ struct edt_i2c_chip_data {
 	int  max_support_points;
 	/* gesture mode recognises a double tap (registers 0xd0..0xd3) */
 	bool wake_gesture;
+	/* a touch and display driver, sharing its reset with the display */
+	bool shared_reset;
 };
 
 static const struct regmap_config edt_ft5x06_i2c_regmap_config = {
@@ -1276,6 +1279,7 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
 	tsdata->wake_gesture = chip_data->wake_gesture ||
 			       device_property_read_bool(&client->dev,
 							 "wakeup-source");
+	tsdata->shared_reset = chip_data->shared_reset;
 	init_completion(&tsdata->pm_completion);
 
 	tsdata->vcc = devm_regulator_get(&client->dev, "vcc");
@@ -1315,12 +1319,12 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
 		return error;
 
 	/*
-	 * A touch and display driver following its panel (the FT8716) shares
-	 * its reset with the display the bootloader left running: take it
-	 * released, without a reset pulse, as FocalTech's driver does.
+	 * A touch and display driver (the FT8716) shares its reset with the
+	 * display the bootloader left running: take it released, without a
+	 * reset pulse, as FocalTech's driver does.
 	 */
 	tsdata->reset_gpio = devm_gpiod_get_optional(&client->dev, "reset",
-				drm_is_panel_follower(&client->dev) ?
+				tsdata->shared_reset ?
 				GPIOD_OUT_LOW : GPIOD_OUT_HIGH);
 	if (IS_ERR(tsdata->reset_gpio)) {
 		error = PTR_ERR(tsdata->reset_gpio);
@@ -1357,7 +1361,7 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
 		usleep_range(5000, 6000);
 	}
 
-	if (tsdata->reset_gpio && !drm_is_panel_follower(&client->dev)) {
+	if (tsdata->reset_gpio && !tsdata->shared_reset) {
 		usleep_range(5000, 6000);
 		gpiod_set_value_cansleep(tsdata->reset_gpio, 0);
 		msleep(300);
@@ -1676,7 +1680,7 @@ static int edt_ft5x06_panel_unpreparing(struct drm_panel_follower *follower)
 
 	if (tsdata->dt2w_active) {
 		/* waiting for a double tap */
-	} else if (tsdata->wake_gesture) {
+	} else if (tsdata->shared_reset) {
 		/*
 		 * The touch and display driver shares its reset with the
 		 * display: only sleep, as FocalTech's driver does, so that
@@ -1706,7 +1710,7 @@ static int edt_ft5x06_panel_prepared(struct drm_panel_follower *follower)
 	if (!tsdata->screen_off)
 		return 0;
 
-	if (tsdata->dt2w_active || tsdata->wake_gesture) {
+	if (tsdata->dt2w_active || tsdata->shared_reset) {
 		bool slept = !tsdata->dt2w_active;
 
 		if (tsdata->dt2w_active) {
@@ -1775,6 +1779,7 @@ static const struct edt_i2c_chip_data edt_ft8201_data = {
 static const struct edt_i2c_chip_data edt_ft8716_data = {
 	.max_support_points = 10,
 	.wake_gesture = true,
+	.shared_reset = true,
 };
 
 static const struct edt_i2c_chip_data edt_ft8719_data = {
