@@ -207,6 +207,10 @@
 };
 
 &ft5406_ts {
+	/* Off and on with the display, and double tap to wake */
+	panel = <&panel>;
+	wakeup-source;
+
 	status = "okay";
 
 	touchscreen-size-x = <1080>;
