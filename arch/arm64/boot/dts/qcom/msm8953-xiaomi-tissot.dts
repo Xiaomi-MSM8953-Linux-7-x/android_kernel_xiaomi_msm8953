@@ -7,6 +7,27 @@
 
 #include "msm8953-xiaomi-common.dtsi"
 
+/*
+ * The case thermistor: a 100k NTC with a 100k pull-up to the 1.8 V VADC
+ * reference, on MPP4. The channel only gives raw codes, so this is the
+ * NTCG104EF104 table of the VADC driver in codes of this PMIC, from its
+ * GND_REF (24702) and VDD_VADC (43008) codes.
+ */
+#define CASE_THERM_LUT \
+	<(-20000) 41523>, <(-15000) 41055>, \
+	<(-10000) 40476>, <(-5000) 39784>, \
+	<0 38981>, <5000 38076>, \
+	<10000 37089>, <15000 36031>, \
+	<20000 34943>, <25000 33855>, \
+	<30000 32787>, <35000 31780>, \
+	<40000 30855>, <45000 30011>, \
+	<50000 29258>, <55000 28597>, \
+	<60000 28028>, <65000 27529>, \
+	<70000 27112>, <75000 26756>, \
+	<80000 26451>, <85000 26187>, \
+	<90000 25973>, <95000 25790>, \
+	<100000 25638>
+
 /delete-node/ &adsp_fw_mem;
 /delete-node/ &qseecom_mem;
 /delete-node/ &wcnss_fw_mem;
@@ -34,6 +55,17 @@
 		pinctrl-0 = <&headphones_amp_default>;
 
 		sound-name-prefix = "Headphones Amp";
+	};
+
+	case_therm: case-thermal-sensor {
+		compatible = "generic-adc-thermal";
+		#thermal-sensor-cells = <0>;
+		io-channels = <&pm8953_vadc VADC_P_MUX4_1_1>;
+		io-channel-names = "sensor-channel";
+		temperature-lookup-table = CASE_THERM_LUT;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&case_therm_default>;
 	};
 
 	chosen {
@@ -159,6 +191,24 @@
 					"0", "0", "1";
 		};
 	};
+
+	thermal-zones {
+		/* The skin temperature, which stock thermal-engine ran on */
+		case-thermal {
+			polling-delay-passive = <0>;
+			/* No interrupt: read it as often as stock did */
+			polling-delay = <10000>;
+			thermal-sensors = <&case_therm>;
+
+			trips {
+				case-alert {
+					temperature = <40000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+			};
+		};
+	};
 };
 
 &soc {
@@ -267,6 +317,15 @@
 	compatible = "xiaomi,tissot-panel";
 };
 
+&pm8953_vadc {
+	channel@13 {
+		reg = <VADC_P_MUX4_1_1>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		label = "case_therm";
+	};
+};
+
 &pmi8950_fg {
 	/*
 	 * As the vendor kernel has them. The battery is taken for full when
@@ -354,6 +413,14 @@
 
 &pm8953_mpps {
 	status = "okay";
+
+	/* Routes the case thermistor to the VADC */
+	case_therm_default: case-therm-default-state {
+		pins = "mpp4";
+		function = "analog";
+		input-enable;
+		qcom,amux-route = <PMIC_MPP_AMUX_ROUTE_CH8>;
+	};
 
 	/* Sinks the current of the LEDs under the keys */
 	button_backlight_default: button-backlight-default-state {
