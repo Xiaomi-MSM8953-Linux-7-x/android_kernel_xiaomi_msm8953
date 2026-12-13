@@ -820,6 +820,12 @@ static int spmi_haptics_probe(struct platform_device *pdev)
 
 	haptics->dev = &pdev->dev;
 
+	ret = devm_mutex_init(&pdev->dev, &haptics->play_lock);
+	if (ret)
+		return ret;
+
+	INIT_WORK(&haptics->work, spmi_haptics_work);
+
 	ret = of_property_read_u32(node, "reg", &haptics->base);
 	if (ret < 0) {
 		dev_err(haptics->dev, "Couldn't find reg in node = %s ret = %d\n",
@@ -933,7 +939,6 @@ static int spmi_haptics_probe(struct platform_device *pdev)
 	if (!input_dev)
 		return -ENOMEM;
 
-	INIT_WORK(&haptics->work, spmi_haptics_work);
 	haptics->haptics_input_dev = input_dev;
 
 	input_dev->name = "spmi_haptics";
@@ -961,7 +966,6 @@ static int spmi_haptics_probe(struct platform_device *pdev)
 
 register_fail:
 	cancel_work_sync(&haptics->work);
-	mutex_destroy(&haptics->play_lock);
 
 	return ret;
 }
@@ -983,7 +987,6 @@ static void spmi_haptics_remove(struct platform_device *pdev)
 	struct spmi_haptics *haptics = dev_get_drvdata(&pdev->dev);
 
 	cancel_work_sync(&haptics->work);
-	mutex_destroy(&haptics->play_lock);
 	input_unregister_device(haptics->haptics_input_dev);
 }
 
