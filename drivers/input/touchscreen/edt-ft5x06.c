@@ -1268,7 +1268,14 @@ static int edt_ft5x06_ts_probe(struct i2c_client *client)
 	}
 
 	tsdata->max_support_points = chip_data->max_support_points;
-	tsdata->wake_gesture = chip_data->wake_gesture;
+	/*
+	 * Double tap to wake, for the chips known to have it and for those a
+	 * board says can wake the system: following a panel, that is what
+	 * waking it up takes.
+	 */
+	tsdata->wake_gesture = chip_data->wake_gesture ||
+			       device_property_read_bool(&client->dev,
+							 "wakeup-source");
 	init_completion(&tsdata->pm_completion);
 
 	tsdata->vcc = devm_regulator_get(&client->dev, "vcc");
