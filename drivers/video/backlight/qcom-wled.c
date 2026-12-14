@@ -1754,6 +1754,8 @@ static int wled_probe(struct platform_device *pdev)
 
 	memset(&props, 0, sizeof(struct backlight_properties));
 	props.type = BACKLIGHT_RAW;
+	/* The sink current follows the brightness code in equal steps */
+	props.scale = BACKLIGHT_SCALE_LINEAR;
 	props.brightness = val;
 	props.max_brightness = wled->max_brightness;
 	bl = devm_backlight_device_register(&pdev->dev, wled->name,
