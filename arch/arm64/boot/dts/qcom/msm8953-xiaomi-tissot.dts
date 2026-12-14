@@ -243,7 +243,8 @@
 &battery {
 	charge-full-design-microamp-hours = <3080000>;
 	charge-term-current-microamp = <200000>;
-	constant-charge-current-max-microamp = <1000000>;
+	/* The fast charge current the vendor kernel charges at */
+	constant-charge-current-max-microamp = <2000000>;
 	voltage-min-design-microvolt = <3400000>;
 	voltage-max-design-microvolt = <4380000>;
 
@@ -447,6 +448,9 @@
 	 */
 	qcom,fastchg-current-comp-microamp = <900000>;
 	qcom,float-voltage-comp = <15>;
+
+	/* The vendor kernel brings a QC 2.0 adapter up to 9V too */
+	qcom,hvdcp-9v;
 };
 
 &pmi8950_wled {
