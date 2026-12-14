@@ -1692,6 +1692,24 @@ static int smbchg_set_property(struct power_supply *psy,
 		ret = smbchg_charging_set_ilim(chip, val->intval);
 		break;
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+		/*
+		 * The USB gadget sets the current its host grants: 100mA on a
+		 * bus reset, none on a disconnect and 2mA in suspend, the last
+		 * two suspending the input. That applies to a SDP only, as in
+		 * the vendor driver: a charger is no host, and the gadget is
+		 * reset and disconnected on it too whenever user space changes
+		 * the USB functions, which left the input suspended on a DCP
+		 * with the phone discharging. AICL finds the limit of a
+		 * charger.
+		 */
+		if (smbchg_usb_get_type(chip) != POWER_SUPPLY_USB_TYPE_SDP) {
+			dev_dbg(chip->dev,
+				"Not limiting the input of a charger to %duA\n",
+				val->intval);
+			ret = 0;
+			break;
+		}
+
 		ret = smbchg_usb_set_ilim(chip, val->intval);
 		if (ret > 0)
 			ret = 0;
