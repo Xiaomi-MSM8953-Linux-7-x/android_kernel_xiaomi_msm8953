@@ -412,7 +412,9 @@ static int wcn36xx_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 		}
 	}
 
-	if (changed & IEEE80211_CONF_CHANGE_PS)
+	/* Suspend also sets CONF_PS. Do not enter BMPS twice. */
+	if ((changed & IEEE80211_CONF_CHANGE_PS) &&
+	    !ieee80211_hw_check(hw, SUPPORTS_DYNAMIC_PS))
 		wcn36xx_change_ps(wcn, hw->conf.flags & IEEE80211_CONF_PS);
 
 	if (changed & IEEE80211_CONF_CHANGE_IDLE) {
@@ -699,6 +701,11 @@ static void wcn36xx_sw_scan_start(struct ieee80211_hw *hw,
 
 	wcn36xx_dbg(WCN36XX_DBG_MAC, "sw_scan_start");
 
+	if (ieee80211_hw_check(hw, SUPPORTS_DYNAMIC_PS)) {
+		mutex_lock(&wcn->conf_mutex);
+		wcn36xx_change_ps(wcn, false);
+		mutex_unlock(&wcn->conf_mutex);
+	}
 	wcn->sw_scan = true;
 	wcn->sw_scan_vif = vif;
 	wcn->sw_scan_channel = 0;
@@ -724,6 +731,11 @@ static void wcn36xx_sw_scan_complete(struct ieee80211_hw *hw,
 	}
 	wcn->sw_scan = false;
 	wcn->sw_scan_opchannel = 0;
+	if (ieee80211_hw_check(hw, SUPPORTS_DYNAMIC_PS)) {
+		mutex_lock(&wcn->conf_mutex);
+		wcn36xx_change_ps(wcn, true);
+		mutex_unlock(&wcn->conf_mutex);
+	}
 }
 
 static void wcn36xx_update_allowed_rates(struct ieee80211_sta *sta,
@@ -824,6 +836,13 @@ static void wcn36xx_bss_info_changed(struct ieee80211_hw *hw,
 		    vif, changed);
 
 	mutex_lock(&wcn->conf_mutex);
+
+	/* Leave BMPS before tearing down the association. */
+	if (ieee80211_hw_check(hw, SUPPORTS_DYNAMIC_PS) &&
+	    vif_priv->pw_state == WCN36XX_BMPS &&
+	    (((changed & BSS_CHANGED_PS) && !vif->cfg.ps) ||
+	     ((changed & BSS_CHANGED_ASSOC) && !vif->cfg.assoc)))
+		wcn36xx_pmc_exit_bmps_state(wcn, vif);
 
 	if (changed & BSS_CHANGED_BEACON_INFO) {
 		wcn36xx_dbg(WCN36XX_DBG_MAC,
@@ -973,8 +992,15 @@ static void wcn36xx_bss_info_changed(struct ieee80211_hw *hw,
 						WCN36XX_HAL_LINK_IDLE_STATE);
 		}
 	}
-out:
 
+	if (ieee80211_hw_check(hw, SUPPORTS_DYNAMIC_PS) &&
+	    vif->type == NL80211_IFTYPE_STATION && vif->cfg.ps &&
+	    vif_priv->sta_assoc && !wcn->sw_scan &&
+	    vif_priv->pw_state != WCN36XX_BMPS &&
+	    (changed & (BSS_CHANGED_PS | BSS_CHANGED_ASSOC |
+			BSS_CHANGED_BEACON_INFO)))
+		wcn36xx_pmc_enter_bmps_state(wcn, vif);
+out:
 	mutex_unlock(&wcn->conf_mutex);
 }
 
@@ -1525,7 +1551,17 @@ static int wcn36xx_init_ieee80211(struct wcn36xx *wcn)
 	wcn->hw->wiphy->wowlan = &wowlan_support;
 #endif
 
-	wcn->hw->max_listen_interval = 200;
+	/*
+	 * WCN3680 can transmit in BMPS. Cycling BMPS on each TX briefly
+	 * exposes the host beacon timer after the firmware filtered beacons.
+	 * Keep beacon monitoring in firmware while the station allows PS.
+	 */
+	if (wcn->rf_id == RF_IRIS_WCN3680) {
+		ieee80211_hw_set(wcn->hw, SUPPORTS_DYNAMIC_PS);
+		wcn->hw->max_listen_interval = 1;
+	} else {
+		wcn->hw->max_listen_interval = 200;
+	}
 
 	wcn->hw->queues = 4;
 
