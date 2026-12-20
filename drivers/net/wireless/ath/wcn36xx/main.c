@@ -448,6 +448,19 @@ static void wcn36xx_configure_filter(struct ieee80211_hw *hw,
 	list_for_each_entry(tmp, &wcn->vif_list, list) {
 		vif = wcn36xx_priv_to_vif(tmp);
 
+		/* Preserve subscribed mDNS groups while the host sleeps. */
+		WRITE_ONCE(tmp->mdns, !!(*total & FIF_ALLMULTI));
+		if (fp) {
+			static const u8 v4[] = { 1, 0, 0x5e, 0, 0, 0xfb };
+			static const u8 v6[] = { 0x33, 0x33, 0, 0, 0, 0xfb };
+			int i;
+
+			for (i = 0; i < fp->mc_addr_count; i++)
+				if (ether_addr_equal_unaligned(fp->mc_addr[i], v4) ||
+				    ether_addr_equal_unaligned(fp->mc_addr[i], v6))
+					WRITE_ONCE(tmp->mdns, true);
+		}
+
 		/* FW handles MC filtering only when connected as STA */
 		if (*total & FIF_ALLMULTI)
 			wcn36xx_smd_set_mc_list(wcn, vif, NULL);
@@ -937,6 +950,11 @@ static void wcn36xx_bss_info_changed(struct ieee80211_hw *hw,
 				    bss_conf->bssid,
 				    vif->addr,
 				    vif->cfg.aid);
+			spin_lock_bh(&vif_priv->idle_lock);
+			vif_priv->recurring = false;
+			vif_priv->known_flow = false;
+			memset(vif_priv->last_ack, 0, sizeof(vif_priv->last_ack));
+			spin_unlock_bh(&vif_priv->idle_lock);
 			vif_priv->sta_assoc = false;
 			vif_priv->rekey_data.valid = false;
 			wcn36xx_smd_set_link_st(wcn,
@@ -1027,6 +1045,7 @@ static void wcn36xx_remove_interface(struct ieee80211_hw *hw,
 
 	mutex_lock(&wcn->conf_mutex);
 
+	wcn36xx_idle_pattern(wcn, vif, false);
 	list_del(&vif_priv->list);
 	wcn36xx_smd_delete_sta_self(wcn, vif->addr);
 
@@ -1054,6 +1073,9 @@ static int wcn36xx_add_interface(struct ieee80211_hw *hw,
 	mutex_lock(&wcn->conf_mutex);
 
 	vif_priv->bss_index = WCN36XX_HAL_BSS_INVALID_IDX;
+	spin_lock_init(&vif_priv->idle_lock);
+	if (vif->type == NL80211_IFTYPE_STATION)
+		vif_priv->transfer = wcn->transfer;
 	INIT_LIST_HEAD(&vif_priv->sta_list);
 	list_add(&vif_priv->list, &wcn->vif_list);
 	wcn36xx_smd_add_sta_self(wcn, vif);
@@ -1168,7 +1190,8 @@ static int wcn36xx_suspend(struct ieee80211_hw *hw, struct cfg80211_wowlan *wow)
 			if (ret)
 				goto out;
 		}
-		ret = wcn36xx_smd_set_power_params(wcn, true);
+		/* Preserve the association's normal DTIM cadence for discovery. */
+		ret = wcn36xx_smd_set_power_params(wcn, !vif_priv->mdns);
 		if (ret)
 			goto out;
 		ret = wcn36xx_smd_wlan_host_suspend_ind(wcn);
@@ -1179,6 +1202,7 @@ static int wcn36xx_suspend(struct ieee80211_hw *hw, struct cfg80211_wowlan *wow)
 		 * Only now is there a peer to wake the system up for, and a
 		 * firmware that was told which frames are worth it.
 		 */
+		wcn36xx_idle_pattern(wcn, vif, true);
 		enable_irq_wake(wcn->rx_irq);
 		wcn->rx_wake_armed = true;
 
@@ -1230,6 +1254,7 @@ static int wcn36xx_resume(struct ieee80211_hw *hw)
 
 	vif = wcn36xx_get_first_assoc_vif(wcn);
 	if (vif) {
+		wcn36xx_idle_pattern(wcn, vif, false);
 		wcn36xx_smd_host_resume(wcn);
 		wcn36xx_smd_set_power_params(wcn, false);
 		vif_priv = wcn36xx_vif_to_priv(vif);
@@ -1732,6 +1757,8 @@ static int wcn36xx_probe(struct platform_device *pdev)
 	if (ret)
 		goto out_destroy_ept;
 
+	if (of_machine_is_compatible("xiaomi,tissot"))
+		wcn->transfer = wakeup_source_register(wcn->dev, "wcn36xx_transfer");
 	wcn36xx_init_ieee80211(wcn);
 	ret = ieee80211_register_hw(wcn->hw);
 	if (ret)
@@ -1740,6 +1767,7 @@ static int wcn36xx_probe(struct platform_device *pdev)
 	return 0;
 
 out_unmap:
+	wakeup_source_unregister(wcn->transfer);
 	iounmap(wcn->ccu_base);
 	iounmap(wcn->dxe_base);
 out_destroy_ept:
@@ -1759,6 +1787,7 @@ static void wcn36xx_remove(struct platform_device *pdev)
 	release_firmware(wcn->nv);
 
 	ieee80211_unregister_hw(hw);
+	wakeup_source_unregister(wcn->transfer);
 
 	qcom_smem_state_put(wcn->tx_enable_state);
 	qcom_smem_state_put(wcn->tx_rings_empty_state);

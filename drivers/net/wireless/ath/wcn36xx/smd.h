@@ -161,6 +161,9 @@ int wcn36xx_smd_gtk_offload_get_info(struct wcn36xx *wcn,
 int wcn36xx_smd_wlan_host_suspend_ind(struct wcn36xx *wcn);
 
 int wcn36xx_smd_host_resume(struct wcn36xx *wcn);
+bool wcn36xx_shell_socket(struct ieee80211_vif *vif, const u8 *ip, bool check_idle);
+void wcn36xx_idle_pattern(struct wcn36xx *wcn, struct ieee80211_vif *vif,
+			   bool enable);
 
 int wcn36xx_smd_enter_imps(struct wcn36xx *wcn);
 int wcn36xx_smd_exit_imps(struct wcn36xx *wcn);

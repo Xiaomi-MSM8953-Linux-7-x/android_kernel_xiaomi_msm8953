@@ -340,6 +340,50 @@ static void wcn36xx_rx_wake_report(struct sk_buff *skb)
 		  ethertype, proto);
 }
 
+/* A request must keep userspace running through the first reply. Waiting
+ * for the TX side alone loses the race against the suspend freezer.
+ */
+static void wcn36xx_rx_transfer(void *data, u8 *mac, struct ieee80211_vif *vif)
+{
+	struct wcn36xx_vif *v = wcn36xx_vif_to_priv(vif);
+	const u8 *ip = data;
+	u8 local[24];
+
+	if (!v->transfer || !READ_ONCE(v->mdns))
+		return;
+
+	/* Pass the tuple in local-to-peer order to the socket lookup. */
+	memcpy(local + 12, ip + 16, 4);
+	memcpy(local + 16, ip + 12, 4);
+	memcpy(local + 20, ip + 22, 2);
+	memcpy(local + 22, ip + 20, 2);
+	if (wcn36xx_shell_socket(vif, local, false))
+		__pm_wakeup_event(v->transfer, 1050);
+}
+
+static void wcn36xx_rx_request(struct wcn36xx *wcn, struct sk_buff *skb)
+{
+	struct ieee80211_hdr *h = (void *)skb->data;
+	unsigned int off = ieee80211_hdrlen(h->frame_control);
+	u8 *ip;
+
+	if (!wcn->transfer || skb_headlen(skb) < off + 48 ||
+	    !ieee80211_is_data_present(h->frame_control) ||
+	    !ieee80211_has_fromds(h->frame_control) ||
+	    ieee80211_has_tods(h->frame_control) ||
+	    is_multicast_ether_addr(h->addr1) ||
+	    memcmp(skb->data + off, rfc1042_header, 6))
+		return;
+	ip = skb->data + off + 8;
+	if (get_unaligned_be16(ip - 2) != ETH_P_IP || ip[0] != 0x45 ||
+	    ip[9] != IPPROTO_TCP || (get_unaligned_be16(ip + 6) & 0x3fff) ||
+	    (ip[32] >> 4) < 5 || get_unaligned_be16(ip + 2) > skb->len - off - 8 ||
+	    get_unaligned_be16(ip + 2) <= 21 + 4 * (ip[32] >> 4))
+		return;
+	ieee80211_iterate_active_interfaces_atomic(wcn->hw, IEEE80211_IFACE_ITER_NORMAL,
+						   wcn36xx_rx_transfer, ip);
+}
+
 int wcn36xx_rx_skb(struct wcn36xx *wcn, struct sk_buff *skb)
 {
 	struct ieee80211_rx_status status;
@@ -387,6 +431,7 @@ int wcn36xx_rx_skb(struct wcn36xx *wcn, struct sk_buff *skb)
 	fc = __le16_to_cpu(hdr->frame_control);
 	sn = IEEE80211_SEQ_TO_SN(__le16_to_cpu(hdr->seq_ctrl));
 
+	wcn36xx_rx_request(wcn, skb);
 	if (unlikely(wcn->rx_wake_report)) {
 		wcn->rx_wake_report = false;
 		wcn36xx_rx_wake_report(skb);
@@ -700,6 +745,60 @@ static void wcn36xx_set_tx_mgmt(struct wcn36xx_tx_bd *bd,
 			   skb->len, WCN36XX_TID);
 }
 
+/*
+ * Windows probes an idle TCP connection with the previous byte. The
+ * local TCP stack answers with a one-byte DSACK immediately below
+ * rcv_nxt. Keep only that exact payload-free response, never app data.
+ * Socket ownership and sequence numbers are rechecked at suspend.
+ */
+static void wcn36xx_track_idle_ack(struct wcn36xx_vif *v, struct sk_buff *skb)
+{
+	struct ieee80211_hdr *h = (void *)skb->data;
+	unsigned int off = ieee80211_hdrlen(h->frame_control);
+	u8 *old = v->last_ack + ETH_HLEN;
+	const u8 *ip;
+	unsigned long now = jiffies;
+
+	if (skb_headlen(skb) < off + 48 || !ieee80211_has_tods(h->frame_control) ||
+	    ieee80211_has_fromds(h->frame_control) ||
+	    memcmp(skb->data + off, rfc1042_header, 6))
+		return;
+	ip = skb->data + off + 8;
+	if (get_unaligned_be16(ip - 2) != ETH_P_IP || ip[0] != 0x45 ||
+	    ip[9] != IPPROTO_TCP || (get_unaligned_be16(ip + 6) & 0x3fff))
+		return;
+
+	/* Give an active command time to finish before freezing userspace.
+	 * Never extend the wake interval on a keepalive or a pure ACK.
+	 */
+	if (get_unaligned_be16(ip + 2) > 20 + 4 * (ip[32] >> 4)) {
+		if (READ_ONCE(v->mdns) &&
+		    wcn36xx_shell_socket(wcn36xx_priv_to_vif(v), ip, false))
+			__pm_wakeup_event(v->transfer, 1050);
+		return;
+	}
+
+	if (skb->len != off + 60 || skb_headlen(skb) < skb->len ||
+	    get_unaligned_be16(ip + 2) != 52 || ip[32] != 0x80 ||
+	    ip[33] != 0x10 || skb->ip_summed == CHECKSUM_PARTIAL ||
+	    get_unaligned_be32(ip + 40) != 0x0101050a ||
+	    get_unaligned_be32(ip + 44) + 1 != get_unaligned_be32(ip + 28) ||
+	    get_unaligned_be32(ip + 48) != get_unaligned_be32(ip + 28))
+		return;
+
+	spin_lock_bh(&v->idle_lock);
+	if (memcmp(old + 12, ip + 12, 12))
+		v->known_flow = false;
+	v->recurring = v->known_flow ||
+		       (time_in_range(now, v->ack_time + HZ / 2, v->ack_time + 3 * HZ) &&
+			!memcmp(old + 12, ip + 12, 24));
+	ether_addr_copy(v->last_ack, h->addr3);
+	ether_addr_copy(v->last_ack + ETH_ALEN, h->addr2);
+	memcpy(old - 2, ip - 2, 54);
+	v->ack_time = now;
+	spin_unlock_bh(&v->idle_lock);
+}
+
 int wcn36xx_start_tx(struct wcn36xx *wcn,
 		     struct wcn36xx_sta *sta_priv,
 		     struct sk_buff *skb)
@@ -748,6 +847,9 @@ int wcn36xx_start_tx(struct wcn36xx *wcn,
 
 	buff_to_be(&bd, sizeof(bd)/sizeof(u32));
 	bd.tx_bd_sign = 0xbdbdbdbd;
+
+	if (is_low && vif_priv && vif_priv->transfer && !bcast)
+		wcn36xx_track_idle_ack(vif_priv, skb);
 
 	ret = wcn36xx_dxe_tx_frame(wcn, vif_priv, &bd, skb, is_low);
 	if (unlikely(ret && ack_ind)) {

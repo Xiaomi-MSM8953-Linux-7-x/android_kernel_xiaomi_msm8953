@@ -156,6 +156,14 @@ struct wcn36xx_vif {
 
 	struct list_head sta_list;
 
+	bool mdns;
+	struct wakeup_source *transfer;
+	bool known_flow;
+	bool periodic;
+	spinlock_t idle_lock;
+	u8 last_ack[ETH_HLEN + 52];
+	unsigned long ack_time;
+	bool recurring;
 	int bmps_fail_ct;
 };
 
@@ -210,6 +218,7 @@ struct wcn36xx_chan_survey {
 struct wcn36xx {
 	struct ieee80211_hw	*hw;
 	struct device		*dev;
+	struct wakeup_source *transfer;
 	struct list_head	vif_list;
 
 	const char		*nv_file;

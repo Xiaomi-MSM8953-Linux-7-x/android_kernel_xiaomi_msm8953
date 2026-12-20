@@ -22,6 +22,8 @@
 #include <linux/bitops.h>
 #include <linux/rpmsg.h>
 #include <net/addrconf.h>
+#include <net/tcp.h>
+#include <linux/unaligned.h>
 #include "smd.h"
 #include "firmware.h"
 
@@ -3000,6 +3002,8 @@ int wcn36xx_smd_ipv6_ns_offload(struct wcn36xx *wcn, struct ieee80211_vif *vif,
 	int ret = 0;
 	int err;
 	int i;
+	u8 mode = vif_priv->mdns ? WCN36XX_HAL_OFFLOAD_ENABLE :
+		WCN36XX_HAL_OFFLOAD_NS_AND_MCAST_FILTER_ENABLE;
 
 	if (!enable) {
 		for (i = 0; i < vif_priv->num_ns_offload_slots; i++) {
@@ -3014,12 +3018,14 @@ int wcn36xx_smd_ipv6_ns_offload(struct wcn36xx *wcn, struct ieee80211_vif *vif,
 	}
 
 	/*
-	 * Without an address there is nothing to answer for, but the offload
-	 * is also what has the other multicast frames dropped.
+	 * A zero-address slot can filter unwanted multicast, but it must
+	 * not suppress subscribed mDNS queries.
 	 */
 	if (!vif_priv->num_target_ipv6_addrs) {
+		if (vif_priv->mdns)
+			return 0;
 		ret = wcn36xx_smd_ipv6_ns_offload_slot(wcn, vif, 0, NULL,
-				WCN36XX_HAL_OFFLOAD_NS_AND_MCAST_FILTER_ENABLE);
+				mode);
 		if (!ret)
 			vif_priv->num_ns_offload_slots = 1;
 
@@ -3029,7 +3035,7 @@ int wcn36xx_smd_ipv6_ns_offload(struct wcn36xx *wcn, struct ieee80211_vif *vif,
 	for (i = 0; i < vif_priv->num_target_ipv6_addrs; i++) {
 		ret = wcn36xx_smd_ipv6_ns_offload_slot(wcn, vif, i,
 				&vif_priv->target_ipv6_addrs[i],
-				WCN36XX_HAL_OFFLOAD_NS_AND_MCAST_FILTER_ENABLE);
+				mode);
 		if (ret)
 			break;
 		vif_priv->num_ns_offload_slots = i + 1;
@@ -3153,6 +3159,94 @@ int wcn36xx_smd_gtk_offload_get_info(struct wcn36xx *wcn,
 out:
 	mutex_unlock(&wcn->hal_mutex);
 	return ret;
+}
+
+bool wcn36xx_shell_socket(struct ieee80211_vif *vif, const u8 *ip, bool check_idle)
+{
+	struct net_device *dev = ieee80211_vif_to_wdev(vif)->netdev;
+	struct sock *sk;
+	bool idle = false;
+
+	if (!dev)
+		return false;
+	sk = __inet_lookup_established(dev_net(dev), get_unaligned((__be32 *)(ip + 16)),
+				       get_unaligned((__be16 *)(ip + 22)),
+				       get_unaligned((__be32 *)(ip + 12)),
+				       get_unaligned_be16(ip + 20), dev->ifindex, 0);
+	if (!sk)
+		return false;
+	/* Android's shell UID owns the unprivileged adbd TLS socket. */
+	if (sk_fullsock(sk) && sk->sk_state == TCP_ESTABLISHED &&
+	    uid_eq(sk->sk_uid, KUIDT_INIT(2000))) {
+		struct tcp_sock *tp = tcp_sk(sk);
+
+		u32 seq = get_unaligned_be32(ip + 24);
+
+		idle = !check_idle ||
+		       (READ_ONCE(tp->snd_una) == seq && READ_ONCE(tp->snd_nxt) == seq &&
+			READ_ONCE(tp->write_seq) == seq &&
+			READ_ONCE(tp->rcv_nxt) == get_unaligned_be32(ip + 28));
+	}
+	sock_gen_put(sk);
+	return idle;
+}
+
+void wcn36xx_idle_pattern(struct wcn36xx *wcn, struct ieee80211_vif *vif,
+			   bool enable)
+{
+	struct wcn36xx_vif *v = wcn36xx_vif_to_priv(vif);
+	struct {
+		struct wcn36xx_hal_msg_header header;
+		u8 sta;
+		u8 id;
+		u16 size;
+		union {
+			u32 interval;
+			u32 delete_bitmap;
+		};
+		u8 frame[1536];
+	} __packed *msg;
+	u8 ack[sizeof(v->last_ack)];
+	int ret;
+
+	if (!wcn36xx_firmware_get_feat_caps(wcn->fw_feat_caps, WLAN_PERIODIC_TX_PTRN))
+		return;
+	if (enable) {
+		spin_lock_bh(&v->idle_lock);
+		if (!v->mdns || !v->recurring || time_after(jiffies, v->ack_time + 3 * HZ)) {
+			spin_unlock_bh(&v->idle_lock);
+			return;
+		}
+		memcpy(ack, v->last_ack, sizeof(ack));
+		spin_unlock_bh(&v->idle_lock);
+		if (!ether_addr_equal_unaligned(ack + ETH_ALEN, vif->addr) ||
+		    !wcn36xx_shell_socket(vif, ack + ETH_HLEN, true))
+			return;
+		spin_lock_bh(&v->idle_lock);
+		v->known_flow = true;
+		spin_unlock_bh(&v->idle_lock);
+	} else if (!v->periodic) {
+		return;
+	}
+	mutex_lock(&wcn->hal_mutex);
+	msg = (void *)wcn->hal_buf;
+	INIT_HAL_MSG(*msg, enable ? WCN36XX_HAL_ADD_PERIODIC_TX_PTRN_IND :
+		     WCN36XX_HAL_DEL_PERIODIC_TX_PTRN_IND);
+	msg->sta = v->self_sta_index;
+	if (enable) {
+		msg->size = sizeof(ack);
+		msg->interval = 600;
+		memcpy(msg->frame, ack, sizeof(ack));
+	} else {
+		msg->header.len = offsetof(typeof(*msg), frame);
+		msg->delete_bitmap = BIT(0);
+	}
+	ret = rpmsg_send(wcn->smd_channel, msg, msg->header.len);
+	if (!ret)
+		v->periodic = enable;
+	else
+		pr_warn_ratelimited("periodic TX update failed: %d\n", ret);
+	mutex_unlock(&wcn->hal_mutex);
 }
 
 int wcn36xx_smd_wlan_host_suspend_ind(struct wcn36xx *wcn)
