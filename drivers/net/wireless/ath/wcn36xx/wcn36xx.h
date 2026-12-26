@@ -251,6 +251,11 @@ struct wcn36xx {
 	struct qcom_smem_state  *tx_enable_state;
 	unsigned		tx_enable_state_bit;
 	bool			tx_kick;
+	bool			tx_ps;		/* firmware is in BMPS */
+	bool			tx_awake;	/* it is serving the TX rings */
+	unsigned int		tx_stalls;	/* checks without progress */
+	spinlock_t		tx_kick_lock;	/* protects the TX kick state */
+	struct timer_list	tx_stall_timer;
 	struct qcom_smem_state	*tx_rings_empty_state;
 	unsigned		tx_rings_empty_state_bit;
 

@@ -436,6 +436,9 @@ struct wcn36xx_dxe_ch {
 	struct wcn36xx_dxe_ctl		*head_blk_ctl;
 	struct wcn36xx_dxe_ctl		*tail_blk_ctl;
 
+	/* TX frames not completed yet, protected by tx_kick_lock */
+	unsigned int			tx_pending;
+
 	/* DXE channel specific configs */
 	u32				dxe_wq;
 	u32				ctrl_bd;
@@ -467,5 +470,6 @@ int wcn36xx_dxe_tx_frame(struct wcn36xx *wcn,
 			 struct sk_buff *skb,
 			 bool is_low);
 int wcn36xx_dxe_tx_flush(struct wcn36xx *wcn);
+void wcn36xx_dxe_tx_set_ps(struct wcn36xx *wcn, bool enable);
 void wcn36xx_dxe_tx_ack_ind(struct wcn36xx *wcn, u32 status);
 #endif	/* _DXE_H_ */

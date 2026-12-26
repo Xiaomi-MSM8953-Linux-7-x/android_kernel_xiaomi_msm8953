@@ -143,6 +143,11 @@ int wcn36xx_dxe_alloc_ctl_blks(struct wcn36xx *wcn)
 
 	/* Initialize SMSM state  Clear TX Enable RING EMPTY STATE */
 	wcn->tx_kick = false;
+	wcn->tx_ps = false;
+	wcn->tx_awake = false;
+	wcn->tx_stalls = 0;
+	wcn->dxe_tx_l_ch.tx_pending = 0;
+	wcn->dxe_tx_h_ch.tx_pending = 0;
 	wcn->queues_stopped = false;
 	ret = qcom_smem_state_update_bits(wcn->tx_enable_state,
 					  WCN36XX_SMSM_WLAN_TX_ENABLE |
@@ -361,6 +366,139 @@ static void wcn36xx_dxe_tx_ch_free_skbs(struct wcn36xx *wcn,
 	}
 }
 
+#define WCN36XX_DXE_TX_STALL_TIME	(HZ / 5)
+
+static bool wcn36xx_dxe_tx_pending(struct wcn36xx *wcn)
+{
+	return wcn->dxe_tx_l_ch.tx_pending || wcn->dxe_tx_h_ch.tx_pending;
+}
+
+/*
+ * Tell a firmware in BMPS about the frames on the TX rings. It is the change
+ * of the state that it takes notice of, and two changes in a row that it did
+ * not get to see in between are none. TX_RINGS_EMPTY is set while there are
+ * frames, despite its name, and is raised anew here.
+ */
+static void wcn36xx_dxe_tx_notify(struct wcn36xx *wcn)
+{
+	u32 kick = BIT(wcn->tx_enable_state_bit);
+	u32 busy = BIT(wcn->tx_rings_empty_state_bit);
+
+	lockdep_assert_held(&wcn->tx_kick_lock);
+
+	wcn->tx_kick = !wcn->tx_kick;
+	qcom_smem_state_update_bits(wcn->tx_rings_empty_state, busy, 0);
+	qcom_smem_state_update_bits(wcn->tx_enable_state, busy | kick,
+				    busy | (wcn->tx_kick ? kick : 0));
+}
+
+/* Have the hardware look at the TX rings again. */
+static void wcn36xx_dxe_tx_kick(struct wcn36xx *wcn)
+{
+	struct wcn36xx_dxe_ch *l = &wcn->dxe_tx_l_ch, *h = &wcn->dxe_tx_h_ch;
+
+	lockdep_assert_held(&wcn->tx_kick_lock);
+
+	if (wcn->tx_ps) {
+		wcn36xx_dxe_tx_notify(wcn);
+		return;
+	}
+
+	if (h->tx_pending)
+		wcn36xx_dxe_write_register(wcn, h->reg_ctrl, h->def_ctrl);
+	if (l->tx_pending)
+		wcn36xx_dxe_write_register(wcn, l->reg_ctrl, l->def_ctrl);
+}
+
+/* Called with the lock of the ring held, once the descriptors are valid. */
+static void wcn36xx_dxe_tx_queued(struct wcn36xx *wcn, struct wcn36xx_dxe_ch *ch)
+{
+	unsigned long flags;
+	bool idle;
+
+	spin_lock_irqsave(&wcn->tx_kick_lock, flags);
+	idle = !wcn36xx_dxe_tx_pending(wcn);
+	ch->tx_pending++;
+
+	/*
+	 * In BMPS the chip may sleep, and a write to its registers does not
+	 * wake it up. Announce the first frame only: those that follow are
+	 * found with it, or by the completion interrupt.
+	 */
+	if (!wcn->tx_ps || wcn->tx_awake)
+		wcn36xx_dxe_write_register(wcn, ch->reg_ctrl, ch->def_ctrl);
+	else if (idle)
+		wcn36xx_dxe_tx_notify(wcn);
+
+	if (idle)
+		mod_timer(&wcn->tx_stall_timer,
+			  jiffies + WCN36XX_DXE_TX_STALL_TIME);
+	spin_unlock_irqrestore(&wcn->tx_kick_lock, flags);
+}
+
+/* Called with the lock of the ring held. */
+static void wcn36xx_dxe_tx_completed(struct wcn36xx *wcn,
+				     struct wcn36xx_dxe_ch *ch,
+				     unsigned int frames)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&wcn->tx_kick_lock, flags);
+	ch->tx_pending -= frames;
+	if (wcn->tx_stalls && frames) {
+		wcn36xx_dbg(WCN36XX_DBG_PMC, "TX resumed after %u kicks\n",
+			    wcn->tx_stalls);
+		wcn->tx_stalls = 0;
+	}
+
+	if (!wcn36xx_dxe_tx_pending(wcn)) {
+		/* Nothing left to send: the firmware may go back to sleep. */
+		timer_delete(&wcn->tx_stall_timer);
+		wcn->tx_awake = false;
+		if (wcn->tx_ps)
+			qcom_smem_state_update_bits(wcn->tx_rings_empty_state,
+						    BIT(wcn->tx_rings_empty_state_bit),
+						    0);
+	} else {
+		if (frames)
+			mod_timer(&wcn->tx_stall_timer,
+				  jiffies + WCN36XX_DXE_TX_STALL_TIME);
+		if (wcn->tx_ps && !wcn->tx_awake) {
+			/*
+			 * Frames were queued since the last announcement. The
+			 * chip is awake, having just completed one: go on
+			 * through the registers until the rings are empty,
+			 * and tell the firmware not to sleep before that.
+			 */
+			wcn->tx_awake = true;
+			wcn36xx_dxe_tx_notify(wcn);
+			wcn36xx_dxe_write_register(wcn, ch->reg_ctrl,
+						   ch->def_ctrl);
+		}
+	}
+	spin_unlock_irqrestore(&wcn->tx_kick_lock, flags);
+}
+
+/*
+ * The firmware entered or left BMPS. A frame queued while it did was announced
+ * in the way of the previous state: announce it again.
+ */
+void wcn36xx_dxe_tx_set_ps(struct wcn36xx *wcn, bool enable)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&wcn->tx_kick_lock, flags);
+	wcn->tx_ps = enable;
+	wcn->tx_awake = false;
+	if (wcn36xx_dxe_tx_pending(wcn))
+		wcn36xx_dxe_tx_kick(wcn);
+	else
+		qcom_smem_state_update_bits(wcn->tx_rings_empty_state,
+					    BIT(wcn->tx_rings_empty_state_bit),
+					    0);
+	spin_unlock_irqrestore(&wcn->tx_kick_lock, flags);
+}
+
 void wcn36xx_dxe_tx_ack_ind(struct wcn36xx *wcn, u32 status)
 {
 	struct ieee80211_tx_info *info;
@@ -421,6 +559,7 @@ static void reap_tx_dxes(struct wcn36xx *wcn, struct wcn36xx_dxe_ch *ch)
 {
 	struct wcn36xx_dxe_ctl *ctl;
 	struct ieee80211_tx_info *info;
+	unsigned int frames = 0;
 	unsigned long flags;
 
 	/*
@@ -463,12 +602,43 @@ static void reap_tx_dxes(struct wcn36xx *wcn, struct wcn36xx_dxe_ch *ch)
 			}
 
 			ctl->skb = NULL;
+			frames++;
 		}
 		ctl = ctl->next;
 	} while (ctl != ch->head_blk_ctl);
 
 	ch->tail_blk_ctl = ctl;
+	wcn36xx_dxe_tx_completed(wcn, ch, frames);
 	spin_unlock_irqrestore(&ch->lock, flags);
+}
+
+/*
+ * No frame was completed for a while. Nothing else would get the rings going
+ * again: the queues are stopped once a ring is full, or for as long as a frame
+ * that asked for its TX status is on it.
+ */
+static void wcn36xx_dxe_tx_stall_timer(struct timer_list *t)
+{
+	struct wcn36xx *wcn = timer_container_of(wcn, t, tx_stall_timer);
+	unsigned long flags;
+
+	/* In case it is the interrupt that went missing. */
+	reap_tx_dxes(wcn, &wcn->dxe_tx_h_ch);
+	reap_tx_dxes(wcn, &wcn->dxe_tx_l_ch);
+
+	spin_lock_irqsave(&wcn->tx_kick_lock, flags);
+	if (wcn36xx_dxe_tx_pending(wcn)) {
+		if (++wcn->tx_stalls == 5)
+			wcn36xx_warn("TX stalled with %u+%u frames, %s\n",
+				     wcn->dxe_tx_l_ch.tx_pending,
+				     wcn->dxe_tx_h_ch.tx_pending,
+				     wcn->tx_ps ? "in BMPS" : "awake");
+		wcn->tx_awake = false;
+		wcn36xx_dxe_tx_kick(wcn);
+		mod_timer(&wcn->tx_stall_timer,
+			  jiffies + WCN36XX_DXE_TX_STALL_TIME);
+	}
+	spin_unlock_irqrestore(&wcn->tx_kick_lock, flags);
 }
 
 static irqreturn_t wcn36xx_irq_tx_complete(int irq, void *dev)
@@ -845,25 +1015,7 @@ int wcn36xx_dxe_tx_frame(struct wcn36xx *wcn,
 	wmb();
 	desc_bd->ctrl = ch->ctrl_bd;
 
-	/*
-	 * When connected and trying to send data frame chip can be in sleep
-	 * mode and writing to the register will not wake up the chip. Instead
-	 * notify chip about new frame through SMSM bus.
-	 */
-	if (is_low && vif_priv->pw_state == WCN36XX_BMPS) {
-		/* TX_ENABLE is an edge, serialized by the low TX ring lock. */
-		u32 mask = BIT(wcn->tx_enable_state_bit);
-
-		wcn->tx_kick = !wcn->tx_kick;
-		qcom_smem_state_update_bits(wcn->tx_enable_state, mask,
-					    wcn->tx_kick ? mask : 0);
-	} else {
-		/* indicate End Of Packet and generate interrupt on descriptor
-		 * done.
-		 */
-		wcn36xx_dxe_write_register(wcn,
-			ch->reg_ctrl, ch->def_ctrl);
-	}
+	wcn36xx_dxe_tx_queued(wcn, ch);
 
 	ret = 0;
 unlock:
@@ -1038,11 +1190,13 @@ int wcn36xx_dxe_init(struct wcn36xx *wcn)
 		WCN36XX_DXE_REG_CTL_RX_H,
 		WCN36XX_DXE_CH_DEFAULT_CTL_RX_H);
 
+	timer_setup(&wcn->tx_ack_timer, wcn36xx_dxe_tx_timer, 0);
+	timer_setup(&wcn->tx_stall_timer, wcn36xx_dxe_tx_stall_timer, 0);
+
 	ret = wcn36xx_dxe_request_irqs(wcn);
 	if (ret < 0)
 		goto out_err_irq;
 
-	timer_setup(&wcn->tx_ack_timer, wcn36xx_dxe_tx_timer, 0);
 
 	/* Enable channel interrupts */
 	wcn36xx_dxe_enable_ch_int(wcn, WCN36XX_INT_MASK_CHAN_TX_L);
@@ -1077,6 +1231,7 @@ void wcn36xx_dxe_deinit(struct wcn36xx *wcn)
 	free_irq(wcn->tx_irq, wcn);
 	free_irq(wcn->rx_irq, wcn);
 	timer_shutdown_sync(&wcn->tx_ack_timer);
+	timer_shutdown_sync(&wcn->tx_stall_timer);
 
 	if (wcn->tx_ack_skb) {
 		ieee80211_tx_status_irqsafe(wcn->hw, wcn->tx_ack_skb);
