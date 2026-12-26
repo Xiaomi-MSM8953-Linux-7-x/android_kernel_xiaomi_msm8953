@@ -143,6 +143,7 @@ int wcn36xx_dxe_alloc_ctl_blks(struct wcn36xx *wcn)
 
 	/* Initialize SMSM state  Clear TX Enable RING EMPTY STATE */
 	wcn->tx_kick = false;
+	wcn->queues_stopped = false;
 	ret = qcom_smem_state_update_bits(wcn->tx_enable_state,
 					  WCN36XX_SMSM_WLAN_TX_ENABLE |
 					  WCN36XX_SMSM_WLAN_TX_RINGS_EMPTY,
@@ -338,6 +339,24 @@ static void wcn36xx_dxe_ch_free_skbs(struct wcn36xx *wcn,
 
 	for (i = 0; i < wcn_ch->desc_num; i++) {
 		kfree_skb(cur->skb);
+		cur = cur->next;
+	}
+}
+
+/* Free the frames that the hardware has not sent, once it is in reset. */
+static void wcn36xx_dxe_tx_ch_free_skbs(struct wcn36xx *wcn,
+					struct wcn36xx_dxe_ch *ch)
+{
+	struct wcn36xx_dxe_ctl *cur = ch->head_blk_ctl;
+	int i;
+
+	for (i = 0; i < ch->desc_num; i++) {
+		if (cur->skb) {
+			dma_unmap_single(wcn->dev, cur->desc->src_addr_l,
+					 cur->skb->len, DMA_TO_DEVICE);
+			ieee80211_free_txskb(wcn->hw, cur->skb);
+			cur->skb = NULL;
+		}
 		cur = cur->next;
 	}
 }
@@ -1070,6 +1089,8 @@ void wcn36xx_dxe_deinit(struct wcn36xx *wcn)
 
 	wcn36xx_dxe_ch_free_skbs(wcn, &wcn->dxe_rx_l_ch);
 	wcn36xx_dxe_ch_free_skbs(wcn, &wcn->dxe_rx_h_ch);
+	wcn36xx_dxe_tx_ch_free_skbs(wcn, &wcn->dxe_tx_l_ch);
+	wcn36xx_dxe_tx_ch_free_skbs(wcn, &wcn->dxe_tx_h_ch);
 
 	wcn36xx_dxe_deinit_descs(wcn->dev, &wcn->dxe_tx_l_ch);
 	wcn36xx_dxe_deinit_descs(wcn->dev, &wcn->dxe_tx_h_ch);

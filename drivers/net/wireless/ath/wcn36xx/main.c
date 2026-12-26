@@ -266,6 +266,12 @@ static int wcn36xx_start(struct ieee80211_hw *hw)
 	spin_lock_init(&wcn->dxe_lock);
 	spin_lock_init(&wcn->survey_lock);
 
+	/*
+	 * The queues may have been stopped for a full ring or for a TX status
+	 * that went away with the previous rings.
+	 */
+	ieee80211_wake_queues(wcn->hw);
+
 	return 0;
 
 out_smd_stop:
